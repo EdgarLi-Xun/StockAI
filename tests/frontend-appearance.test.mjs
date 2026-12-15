@@ -154,3 +154,40 @@ test('chart rendering uses the current candle, tooltip, and equity colors', () =
   context.draw()
   assert.equal(renders.at(-1).series[0].lineStyle.color, service.appearancePalette.value.accentText)
 })
+
+test('surface presets and compact density persist, sync across windows, and reset cleanly', () => {
+  const { service, root, tokens, storage, events } = environment()
+  assert.equal(root.dataset.surface, 'classic')
+  assert.equal(root.dataset.density, 'comfortable')
+  service.updateDisplay({ surface: 'slate', density: 'compact' })
+  assert.equal(root.dataset.surface, 'slate')
+  assert.equal(root.dataset.density, 'compact')
+  assert.equal(tokens.get('--canvas'), '#eef2f6')
+  assert.deepEqual(JSON.parse(storage.get(service.APPEARANCE_DISPLAY_KEY)), { surface: 'slate', density: 'compact' })
+  const receive = events.get('storage')
+  receive({ key: service.APPEARANCE_DISPLAY_KEY, newValue: JSON.stringify({ surface: 'sepia', density: 'comfortable' }) })
+  assert.equal(root.dataset.surface, 'sepia')
+  assert.equal(root.dataset.density, 'comfortable')
+  assert.equal(tokens.get('--surface'), '#fbf9f4')
+  receive({ key: service.APPEARANCE_DISPLAY_KEY, newValue: '{"surface":"invalid","density":"huge"}' })
+  assert.equal(root.dataset.surface, 'classic')
+  assert.equal(root.dataset.density, 'comfortable')
+  service.updateDisplay({ surface: 'paper', density: 'compact' })
+  service.resetAppearance()
+  assert.equal(root.dataset.surface, 'classic')
+  assert.equal(root.dataset.density, 'comfortable')
+})
+
+test('all surface presets maintain readable contrast in both light and dark themes', () => {
+  const { service } = environment()
+  for (const preset of service.surfacePresets) {
+    for (const dark of [false, true]) {
+      for (const accent of service.accentPresets.map(p => p.color)) {
+        const palette = service.buildAppearancePalette({ theme: 'system', accent, marketColors: 'red-up' }, dark, preset.id)
+        assert.ok(service.contrastRatio(palette.text, palette.surface) >= 7, preset.id + ' text')
+        assert.ok(service.contrastRatio(palette.muted, palette.surface) >= 4.5, preset.id + ' muted')
+        assert.ok(service.contrastRatio(palette.accentText, palette.surfaceSoft) >= 4.5, preset.id + ' ' + accent)
+      }
+    }
+  }
+})

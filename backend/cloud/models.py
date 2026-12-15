@@ -8,6 +8,7 @@ import sqlite3
 import re
 import socket
 import ssl
+import subprocess
 import threading
 import uuid
 from urllib.parse import urlsplit
@@ -16,6 +17,7 @@ from pydantic import BaseModel,ConfigDict,Field,model_validator
 
 from backend.ai import ReportCommentary,ResearchText,read_commentary,report_prompt,validate_output
 from backend.context import model_data
+from backend.processes import hidden_process
 from .auth import AuthError
 from .store import stamp,json_text
 
@@ -52,6 +54,10 @@ MESSAGES={
     "INCOMPATIBLE_PROVIDER":"模型接口或请求协议不兼容",
     "OLLAMA_BUSY":"服务器 Ollama 已有推理任务，未并行启动本地模型",
     "OLLAMA_DISABLED":"站点尚未启用服务器 Ollama",
+    "LOCAL_MODEL_BUSY":"本机已有模型任务在运行，未并行发起下一次推理",
+    "LOCAL_ADDRESS_REJECTED":"本机模型地址必须是桌面端的环回 HTTP 地址",
+    "LOCAL_KEY_REQUIRED":"本机服务要求 API Key，请在模型配置中填写",
+    "GPU_LOW_MEMORY":"GPU 可用显存低于 2GB，暂缓本机推理并使用规则型报告；请关闭占用较高的程序后重试",
     "ACCOUNT_DISABLED":"账号状态已改变，已停止后续模型调用",
     "INTERNAL_MODEL_ERROR":"模型调用未完成，错误信息已脱敏",
     "USAGE_LIMIT":"个人日/月调用上限不足，未发送模型请求",
@@ -103,6 +109,40 @@ def cloud_address(value,resolve=True):
         raise ModelError("ADDRESS_REJECTED") from None
 
 
+# 只接受桌面端环回上的 OpenAI 兼容根地址，并固定写成 /v1。
+def local_openai_address(value):
+    if not isinstance(value,str):
+        raise ValueError("请填写本机 OpenAI 兼容地址，例如 http://127.0.0.1:8080/v1")
+    cleaned=value.strip()
+    if not cleaned or any(c in cleaned for c in ("\r","\n","\\"," ")):
+        raise ValueError("请填写本机 OpenAI 兼容地址，例如 http://127.0.0.1:8080/v1")
+    parsed=urlsplit(cleaned)
+    try:
+        port=parsed.port
+    except ValueError:
+        raise ValueError("本机模型端口无效") from None
+    host=(parsed.hostname or "").lower()
+    if host=="localhost":
+        host="127.0.0.1"
+    path=parsed.path.rstrip("/")
+    if parsed.scheme!="http" or host not in {"127.0.0.1","::1"} or parsed.username or parsed.password or parsed.query or parsed.fragment or path not in {"","/v1"} or port is None or not 1<=port<=65535:
+        raise ValueError("仅允许本机环回 HTTP 地址，例如 http://127.0.0.1:8080/v1")
+    if host=="::1":
+        return f"http://[::1]:{port}/v1"
+    return f"http://127.0.0.1:{port}/v1"
+
+
+# 确认已连接的对端仍是环回地址，避免请求离开本机。
+def assert_loopback_peer(sock):
+    host=sock.getpeername()[0]
+    ip=ipaddress.ip_address(host)
+    mapped=getattr(ip,"ipv4_mapped",None)
+    if mapped is not None:
+        ip=mapped
+    if not ip.is_loopback:
+        raise ModelError("LOCAL_ADDRESS_REJECTED")
+
+
 # 定义模型配置与数据授权输入，API Key 只用于加密存储。
 class ProfileInput(BaseModel):
     model_config=ConfigDict(extra="forbid")
@@ -122,7 +162,7 @@ class ProfileInput(BaseModel):
     # 按供应商应用预设或校验自定义地址，同时检查 Key 格式与泄漏风险。
     @model_validator(mode="after")
     def valid_provider(self):
-        if self.provider not in {"minimax","openai_compatible","ollama"}:
+        if self.provider not in {"minimax","openai_compatible","ollama","local_openai"}:
             raise ValueError("不支持的模型服务")
         if self.provider=="minimax":
             if self.region not in PRESETS:
@@ -131,6 +171,9 @@ class ProfileInput(BaseModel):
         elif self.provider=="openai_compatible":
             cloud_address(self.base_url,resolve=False)
             self.region="custom"
+        elif self.provider=="local_openai":
+            self.base_url=local_openai_address(self.base_url)
+            self.region="local"
         else:
             self.base_url=""; self.region="server"
             if self.api_key:
@@ -156,14 +199,18 @@ def profile_rows(store,uid):
         r.update(cap or {'context_window':16384,'output_limit':4096})
         r["is_default"]=bool(default and default["default_profile_id"]==r["id"])
         r["allow_simulation_summary"]=bool(r.pop("allow_summary")); r["allow_trade_details"]=bool(r.pop("allow_trades"))
-        r["credential_status"]="not_required" if r["provider"]=="ollama" else "configured" if r["key_present"] and not r["revoked_at"] else "missing"
+        r["credential_status"]="not_required" if r["provider"]=="ollama" or (r["provider"]=="local_openai" and not r["key_present"]) else "configured" if r["key_present"] and not r["revoked_at"] else "missing"
         r.pop("credential_id",None); r.pop("key_present",None); r.pop("revoked_at",None)
     return rows
 
 
 # 在用户锁和事务中保存配置版本，按需撤销旧凭据并加密新 Key。
 def save_profile(store,keys,uid,value:ProfileInput,ident=None):
-    if value.provider!="ollama":
+    if value.provider=="local_openai":
+        if not store.cfg.desktop_mode:
+            raise ValueError("本机 OpenAI 兼容服务仅能在桌面端使用")
+        value.base_url=local_openai_address(value.base_url)
+    elif value.provider!="ollama":
         cloud_address(value.base_url)
     updating=ident is not None
     ident=ident or uuid.uuid4().hex
@@ -191,7 +238,8 @@ def save_profile(store,keys,uid,value:ProfileInput,ident=None):
             c.execute("INSERT INTO model_credentials VALUES(?,?,?,?,?,NULL,?)",(credential,uid,ident,sealed,"••••"+value.api_key[-4:],stamp()))
         c.execute("INSERT INTO model_profile_versions VALUES(?,?,?,?,?,?,?,?,?,?)",(ident,version,value.provider,value.region,value.base_url,value.model,credential,int(value.allow_simulation_summary),int(value.allow_trade_details),stamp()))
         c.execute('INSERT INTO model_context_limits VALUES(?,?,?,?)',(ident,version,value.context_window,min(value.output_limit,max(128,value.context_window//3))))
-        reconnect=0 if value.api_key or value.provider=="ollama" else old["needs_reconnect"] if old else 0
+        keeps_keyless=value.provider=="ollama" or (value.provider=="local_openai" and not credential)
+        reconnect=0 if value.api_key or keeps_keyless else old["needs_reconnect"] if old else 0
         c.execute("UPDATE model_profiles SET name=?,current_version=?,active=?,needs_reconnect=? WHERE id=? AND user_id=?",(value.name,version,int(value.active),reconnect,ident,uid))
     return next(r for r in profile_rows(store,uid) if r["id"]==ident)
 
@@ -245,6 +293,15 @@ def check_live(store,uid,fixed):
         if not store.cfg.ollama_enabled:
             raise ModelError("OLLAMA_DISABLED")
         return None
+    if fixed["provider"]=="local_openai":
+        if not store.cfg.desktop_mode:
+            raise ModelError("LOCAL_ADDRESS_REJECTED")
+        try:
+            local_openai_address(fixed["base_url"])
+        except ValueError:
+            raise ModelError("LOCAL_ADDRESS_REJECTED") from None
+        if not fixed.get("credential_id"):
+            return None
     cred=store.one("SELECT * FROM model_credentials WHERE id=? AND user_id=? AND profile_id=? AND revoked_at IS NULL AND envelope_json IS NOT NULL",(fixed["credential_id"],uid,fixed["profile_id"]))
     if not cred:
         raise ModelError("KEY_REVOKED")
@@ -328,6 +385,97 @@ class PinnedHTTPS(http.client.HTTPSConnection):
             raise
 
 
+# 在调用本机 Ollama 前检查 GPU 可用显存；无 GPU 或缺少工具时仍允许尝试推理。
+def check_local_gpu_vram(min_free_mb=2048):
+    try:
+        result=subprocess.run(["nvidia-smi","--query-gpu=memory.free","--format=csv,noheader,nounits"],capture_output=True,text=True,timeout=3,**hidden_process())
+        values=[int(line.strip()) for line in result.stdout.splitlines() if line.strip()]
+        if result.returncode==0 and values and max(values)<min_free_mb:
+            raise ModelError("GPU_LOW_MEMORY")
+    except (OSError,ValueError,subprocess.TimeoutExpired):
+        pass
+
+
+# 探测本机或站点 Ollama 服务及已安装模型清单，不触发模型推理或消耗额度。
+def local_ollama_health(url:str,model:str|None=None)->dict:
+    parsed=urlsplit(url.rstrip("/"))
+    if parsed.scheme not in {"http","https"} or not parsed.hostname:
+        return {"url":url,"available":False,"models":[],"model_installed":False,"message":"Ollama 地址无效"}
+    cls=http.client.HTTPSConnection if parsed.scheme=="https" else http.client.HTTPConnection
+    conn=cls(parsed.hostname,parsed.port,timeout=3)
+    try:
+        conn.request("GET","/api/tags")
+        response=conn.getresponse()
+        raw=response.read(2*1024*1024+1)
+        if response.status!=200 or len(raw)>2*1024*1024:
+            return {"url":url,"available":False,"models":[],"model_installed":False,"message":"Ollama 服务返回异常状态；规则计算仍可使用"}
+        names=[m["name"] for m in json.loads(raw).get("models",[]) if isinstance(m,dict) and isinstance(m.get("name"),str)]
+        installed=bool(model and model in names)
+        if model:
+            message="本机 Ollama 就绪" if installed else f"Ollama 在线，但未安装模型 {model}"
+        else:
+            message=f"本机 Ollama 在线，检测到 {len(names)} 个模型" if names else "本机 Ollama 在线，尚未拉取模型"
+        return {"url":url,"available":True,"models":names,"model_installed":installed,"message":message}
+    except Exception:
+        return {"url":url,"available":False,"models":[],"model_installed":False,"message":"无法连接本机 Ollama；规则计算仍可使用"}
+    finally:
+        conn.close()
+
+
+# 探测本机 OpenAI 兼容服务的模型清单，不触发推理。
+def local_openai_health(url:str,model:str|None=None,api_key:str|None=None)->dict:
+    try:
+        normalized=local_openai_address(url)
+    except ValueError:
+        return {"url":"","available":False,"models":[],"model_installed":False,"message":"本机 OpenAI 地址无效"}
+    parsed=urlsplit(normalized)
+    conn=http.client.HTTPConnection(parsed.hostname,parsed.port,timeout=3)
+    headers={"Authorization":"Bearer "+api_key} if api_key else {}
+    try:
+        conn.request("GET","/v1/models",headers=headers)
+        response=conn.getresponse()
+        raw=response.read(2*1024*1024+1)
+        assert_loopback_peer(conn.sock)
+        if response.status in {401,403}:
+            message="本机服务要求 API Key" if not api_key else "API Key 被本机服务拒绝"
+            return {"url":normalized,"available":False,"models":[],"model_installed":False,"message":message}
+        if response.status!=200 or len(raw)>2*1024*1024:
+            return {"url":normalized,"available":False,"models":[],"model_installed":False,"message":"本机 OpenAI 服务返回异常状态；规则计算仍可使用"}
+        payload=json.loads(raw)
+        names=[]
+        for item in payload.get("data",[]) if isinstance(payload,dict) else []:
+            if isinstance(item,dict) and isinstance(item.get("id"),str) and item["id"] and len(item["id"])<=150 and item["id"] not in names:
+                names.append(item["id"])
+        installed=bool(model and model in names)
+        if model:
+            message="本机 OpenAI 兼容服务就绪" if installed else f"服务在线，但未提供模型 {model}"
+        else:
+            message=f"服务在线，检测到 {len(names)} 个模型" if names else "服务在线，尚未返回模型标识"
+        return {"url":normalized,"available":True,"models":names,"model_installed":installed,"message":message}
+    except ModelError:
+        return {"url":normalized,"available":False,"models":[],"model_installed":False,"message":MESSAGES["LOCAL_ADDRESS_REJECTED"]}
+    except Exception:
+        return {"url":normalized,"available":False,"models":[],"model_installed":False,"message":"无法连接本机 OpenAI 兼容服务；规则计算仍可使用"}
+    finally:
+        conn.close()
+
+
+# 校验探测参数后读取本机 OpenAI 兼容服务的模型清单。
+def probe_local_openai(url,model=None,api_key=None):
+    normalized=local_openai_address(url)
+    if model is not None and model!="":
+        if not isinstance(model,str) or not 1<=len(model)<=150 or any(c.isspace() for c in model):
+            raise ValueError("模型标识无效")
+    else:
+        model=None
+    if api_key is not None and api_key!="":
+        if not isinstance(api_key,str) or not 8<=len(api_key)<=1024 or any(c.isspace() for c in api_key):
+            raise ValueError("Key 格式无效")
+    else:
+        api_key=None
+    return local_openai_health(normalized,model,api_key)
+
+
 # 仅调用站点配置的服务器 Ollama，串行推理并记录发送阶段。
 def request_ollama(store,uid,payload,before_send):
     p=urlsplit(store.cfg.ollama_url);sent=False
@@ -348,6 +496,77 @@ def request_ollama(store,uid,payload,before_send):
             raise ModelError("INVALID_OUTPUT")
         data=json.loads(raw)
         return data["message"]["content"],{k:data[k] for k in ("prompt_eval_count","eval_count") if isinstance(data.get(k),int)},""
+    except (socket.timeout,TimeoutError,OSError,http.client.HTTPException):
+        raise ModelError("UNCERTAIN_TIMEOUT" if sent else "CONNECT_FAILED",uncertain=sent,retryable=not sent) from None
+    finally:
+        store.forget_connection(before_send.job_id)
+        if deadline:
+            deadline.cancel()
+        conn.close()
+
+
+# 调用桌面端环回上的 OpenAI 兼容对话接口，可选附带本人保存的 Key。
+def request_local_openai(store,uid,fixed,body,before_send,key_loader):
+    try:
+        normalized=local_openai_address(fixed["base_url"])
+    except ValueError:
+        raise ModelError("LOCAL_ADDRESS_REJECTED") from None
+    parsed=urlsplit(normalized)
+    conn=http.client.HTTPConnection(parsed.hostname,parsed.port,timeout=min(20,store.cfg.model_timeout))
+    sent=False
+    deadline=None
+    try:
+        conn.connect()
+        assert_loopback_peer(conn.sock)
+        store.connection_for_job(before_send.job_id,conn.sock)
+        conn.sock.settimeout(5)
+        deadline=request_deadline(conn.sock,store.cfg.model_timeout)
+        with store.user_lock(uid):
+            cred=check_live(store,uid,fixed)
+            key=key_loader(cred) if cred else None
+            before_send()
+            sent=True
+            headers={"Content-Type":"application/json"}
+            if key:
+                headers["Authorization"]="Bearer "+key
+            conn.request("POST","/v1/chat/completions",body=json_text(body).encode(),headers=headers)
+        conn.sock.settimeout(store.cfg.model_timeout)
+        response=conn.getresponse()
+        raw=response.read(2*1024*1024+1)
+        if len(raw)>2*1024*1024:
+            raise ModelError("INVALID_OUTPUT")
+        status=response.status
+        if status in {401,403}:
+            raise ModelError("INVALID_KEY" if key else "LOCAL_KEY_REQUIRED")
+        if status==429:
+            raise ModelError("RATE_LIMITED",retryable=True)
+        if status in {502,503}:
+            raise ModelError("TEMPORARY_PROVIDER_ERROR",retryable=True)
+        if status in {400,413}:
+            try:
+                detail=json.loads(raw).get("error",{})
+                code=str(detail.get("code") or detail.get("type") or "") if isinstance(detail,dict) else ""
+            except (ValueError,AttributeError):
+                code=""
+            if code in {"context_length_exceeded","max_tokens_exceeded","input_too_long"} or status==413:
+                raise ModelError("CONTEXT_TOO_LARGE")
+        if status!=200:
+            raise ModelError("INCOMPATIBLE_PROVIDER")
+        try:
+            result=json.loads(raw)
+            message=result["choices"][0]["message"]
+            content=message.get("content")
+            if isinstance(content,list):
+                content="".join(part.get("text","") for part in content if isinstance(part,dict) and isinstance(part.get("text"),str))
+            if not isinstance(content,str) or not content.strip():
+                raise ValueError()
+            usage={k:v for k,v in result.get("usage",{}).items() if k in {"prompt_tokens","completion_tokens","total_tokens"} and isinstance(v,(int,float))}
+            request_id=response.getheader("X-Request-ID","")[:150]
+            return content,usage,request_id if re.fullmatch(r"[A-Za-z0-9._:-]*",request_id) else ""
+        except (ValueError,KeyError,TypeError,IndexError):
+            raise ModelError("INVALID_OUTPUT") from None
+    except ModelError:
+        raise
     except (socket.timeout,TimeoutError,OSError,http.client.HTTPException):
         raise ModelError("UNCERTAIN_TIMEOUT" if sent else "CONNECT_FAILED",uncertain=sent,retryable=not sent) from None
     finally:
@@ -481,7 +700,7 @@ def call_model(store,keys,job,facts,attempt=1,transport=None,protocol=None):
             return value
         except Exception:
             raise ModelError("KEY_REVOKED") from None
-    local_report=protocol is None and fixed["provider"]=="ollama"
+    local_report=protocol is None and fixed["provider"] in {"ollama","local_openai"}
     schema=protocol['schema'] if protocol else (ReportCommentary if local_report else ResearchText).model_json_schema()
     if protocol:
         messages=protocol['messages']
@@ -496,11 +715,24 @@ def call_model(store,keys,job,facts,attempt=1,transport=None,protocol=None):
                 key=decrypt(cred) if cred else None
             content,usage,request_id=transport(fixed,messages,key)
         elif fixed["provider"]=="ollama":
+            ollama_host=(urlsplit(store.cfg.ollama_url).hostname or "").lower()
+            if store.cfg.desktop_mode or ollama_host in {"127.0.0.1","localhost","::1"}:
+                check_local_gpu_vram()
             if not OLLAMA_LOCK.acquire(blocking=False):
                 raise ModelError("OLLAMA_BUSY")
             try:
                 payload={"model":fixed["model"],"stream":False,"think":False,"format":schema,"messages":messages,"options":{"temperature":0.1,"num_ctx":fixed.get('context_window',16384),"num_predict":fixed.get('output_limit',4096) if protocol else 1200}}
                 content,usage,request_id=request_ollama(store,uid,payload,before_send)
+            finally:
+                OLLAMA_LOCK.release()
+        elif fixed["provider"]=="local_openai":
+            if not store.cfg.desktop_mode:
+                raise ModelError("LOCAL_ADDRESS_REJECTED")
+            if not OLLAMA_LOCK.acquire(blocking=False):
+                raise ModelError("LOCAL_MODEL_BUSY")
+            try:
+                body={"model":fixed["model"],"messages":messages,"stream":False,"temperature":0.1,"max_tokens":int(fixed.get("output_limit") or 4096)}
+                content,usage,request_id=request_local_openai(store,uid,fixed,body,before_send,decrypt)
             finally:
                 OLLAMA_LOCK.release()
         else:
@@ -511,7 +743,10 @@ def call_model(store,keys,job,facts,attempt=1,transport=None,protocol=None):
                 body.update(max_tokens=fixed.get('output_limit',4096) if protocol else 4096,temperature=0.1)
             content,usage,request_id=request_cloud(store,uid,fixed,body,before_send,decrypt)
         # 只读取正式回答内容，单独返回的推理字段不进入研究归档。
-        content=re.sub(r"^\s*<think>.*?</think>\s*","",str(content),flags=re.S)
+        content=re.sub(r"^\s*<think>.*?</think>\s*","",str(content),flags=re.S).strip()
+        fenced=re.fullmatch(r"```(?:json)?\s*(.*?)\s*```",content,flags=re.S|re.I)
+        if fenced:
+            content=fenced.group(1).strip()
         try:
             if protocol:
                 result=protocol['validate'](content)

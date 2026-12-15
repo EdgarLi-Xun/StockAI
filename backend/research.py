@@ -179,6 +179,15 @@ def markdown_report(facts):
         lines.append(f"金银比 {ratio['value']:.2f}{cached} · 伦敦现货同口径 · 金 {ratio['gold_quote_time']} · 银 {ratio['silver_quote_time']}")
     else:
         lines.append("金银比暂无可比报价，需同币种、同单位且相隔不超过 1 分钟的伦敦金银现货。")
+    if auxiliary := facts.get("auxiliary_markets"):
+        lines += ["", "## 辅助市场观察"]
+        for q in auxiliary:
+            ident = q.get("instrument_id") or q.get("id") or ""
+            if q.get("price") is not None:
+                unit = f" {q['unit']}" if q.get("unit") else ""
+                lines.append(f"- {q['name']} {ident} · {q['price']}{unit} · 报价 {q.get('quote_time') or '未知'} · {q.get('source') or '来源未标注'} · {q.get('source_url') or ''}".rstrip())
+            else:
+                lines.append(f"- {q['name']} {ident}：未取得有效观察行情")
     if study := facts.get("metal_study"):
         lines += ["", "## 金银波动率与矿业股联动", study["method"]]
         for metal in study["series"]:
@@ -249,7 +258,27 @@ def markdown_report(facts):
             metrics=backtest.get("summary",backtest.get("result",{}))
             if metrics.get("return_pct") is not None:
                 proof="历史证据完整" if backtest.get("validated") else "未验证实验"
-                lines.append(f"- 回测 {backtest.get('instrument_id') or '归档证券'} · {proof} · 收益 {metrics['return_pct']}% · 最大回撤 {metrics.get('max_drawdown_pct','—')}%")
+                oos=backtest.get("out_of_sample",{}).get("metrics",{}).get("return_pct")
+                oos_text=f" · 样本外收益 {oos}%" if oos is not None else ""
+                lines.append(f"- 回测 {backtest.get('instrument_id') or '归档证券'} · {proof} · 收益 {metrics['return_pct']}%{oos_text} · 最大回撤 {metrics.get('max_drawdown_pct','—')}%")
+        if announced := facts.get("announcements"):
+            lines += ["", "### 官方公告归档"]
+            for row in announced:
+                when = row.get("published_at") or row.get("verified_at") or "时间未知"
+                lines.append(f"- {row['instrument_id']} · {row['title']} · {when} · {row['source_url']}")
+        if sim := facts.get("simulation"):
+            accounts = sim.get("accounts") or []
+            fills = sim.get("recent_fills") or []
+            lines += ["", "### 模拟交易档案"]
+            if not accounts and not fills:
+                lines.append("暂无虚拟账户或模拟成交记录。")
+            for acct in accounts:
+                equity = acct.get("equity")
+                equity_text = f" · 总权益 ¥{equity}" if equity is not None else ""
+                lines.append(f"- 虚拟账户 {acct.get('name') or '未命名'} · 现金 ¥{acct.get('cash')} / 初始 ¥{acct.get('initial_cash')}{equity_text}")
+            for fill in fills[:10]:
+                side = "买入" if fill.get("side") == "buy" else "卖出"
+                lines.append(f"- 模拟成交 {fill.get('instrument_id')} · {side} {fill.get('quantity')} · 成交价 ¥{fill.get('fill_price')} · 费用 ¥{fill.get('fees')} · {fill.get('filled_at') or ''}".rstrip())
     lines += ["", "## 风险与数据缺口", *["- "+s for s in facts["risk_notes"]+facts["missing_data"]], "", "## 未入选记录"]
     for c in facts["excluded"]:
         lines.append(f"- {c['name']} {c['instrument_id']}：{'；'.join(c['reasons'])}")

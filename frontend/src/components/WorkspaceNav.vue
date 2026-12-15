@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { Activity, Bell, BookOpen, CalendarDays, ChartCandlestick, ChartNoAxesCombined, Clock3, FileText, FlaskConical, Globe2, LayoutDashboard, LockKeyhole, NotebookPen, RefreshCw, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Star, Wallet, X } from 'lucide-vue-next'
+import { Activity, Bell, BookOpen, CalendarDays, ChartCandlestick, ChartNoAxesCombined, Clock3, FileText, FlaskConical, Globe2, LayoutDashboard, ListFilter, LockKeyhole, NotebookPen, RefreshCw, Settings2, ShieldCheck, SlidersHorizontal, Star, Wallet, X } from 'lucide-vue-next'
 import { workspaceGroup, workspaceSections } from '../workspaceNavigation'
 
 const props = defineProps<{ current: string, open: boolean, admin: boolean, version: string }>()
 const emit = defineEmits<{ navigate: [route: string], close: [], open: [] }>()
 const navigation = ref<HTMLElement|null>(null)
 const active = computed(() => workspaceGroup(props.current)?.id)
-const icons = { Activity, Bell, BookOpen, CalendarDays, ChartCandlestick, ChartNoAxesCombined, Clock3, FileText, FlaskConical, Globe2, LayoutDashboard, LockKeyhole, NotebookPen, RefreshCw, Settings2, ShieldCheck, SlidersHorizontal, Sparkles, Star, Wallet, X }
+const icons = { Activity, Bell, BookOpen, CalendarDays, ChartCandlestick, ChartNoAxesCombined, Clock3, FileText, FlaskConical, Globe2, LayoutDashboard, ListFilter, LockKeyhole, NotebookPen, RefreshCw, Settings2, ShieldCheck, SlidersHorizontal, Star, Wallet, X }
 const icon = (name: string) => (icons as any)[name]
 const narrowViewport = window.matchMedia('(max-width: 760px)')
 function viewportChanged() { if (!narrowViewport.matches && props.open) emit('close') }
@@ -39,7 +39,7 @@ onBeforeUnmount(() => { window.removeEventListener('keydown', keyboard); narrowV
   <button v-if="open" class="workspace-nav-scrim" aria-label="关闭导航遮罩" tabindex="-1" @click="emit('close')"></button>
   <aside id="primary-workspace-navigation" ref="navigation" :class="['workspace-nav', { 'is-open': open }]" :role="open?'dialog':undefined" :aria-modal="open||undefined" aria-label="研究空间导航" @transitionend.self="focusCurrent">
     <div class="workspace-nav-brand"><a href="#dashboard" aria-label="StockAI 今日总览" @click.prevent="emit('navigate', 'dashboard')"><span class="workspace-brand-mark" aria-hidden="true"><icons.ChartNoAxesCombined :size="21"/></span><span>Stock<b>AI</b></span></a><button class="workspace-nav-close icon-button" aria-label="关闭导航" @click="emit('close')"><icons.X :size="19"/></button></div>
-    <div class="workspace-nav-caption"><span class="status-dot" aria-hidden="true"></span>个人研究空间<span class="workspace-private-badge">PRIVATE</span></div>
+    <div class="workspace-nav-caption"><span class="status-dot" aria-hidden="true"></span>个人研究空间</div>
     <nav class="workspace-nav-sections" aria-label="主导航">
       <section v-for="section in workspaceSections" :key="section.label" class="workspace-nav-section">
         <h2>{{ section.label }}</h2>

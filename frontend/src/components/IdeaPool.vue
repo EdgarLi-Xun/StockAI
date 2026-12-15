@@ -142,7 +142,7 @@ onMounted(load)
             </div>
             <span class="tag">{{ item.counterparty || '未写对手盘' }}</span>
             <button class="text-button" :disabled="!canEdit" @click="emit('arm', item)">预填价格规则</button>
-            <button class="icon-button" :disabled="!canEdit" aria-label="删除想法" @click="remove(item.id)"><Trash2 :size="15" /></button>
+            <button class="icon-button danger-icon" :disabled="!canEdit" aria-label="删除想法" @click="remove(item.id)"><Trash2 :size="15" /></button>
           </header>
           <h3>{{ item.sentence }}</h3>
           <div class="idea-rules">
@@ -199,10 +199,10 @@ onMounted(load)
 .idea-who strong { display: block; font-size: 13px; font-weight: 600; color: var(--dark); }
 .idea-who small { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
 .idea-card h3 { margin: 14px 0 12px; font-size: 16px; font-weight: 650; letter-spacing: -.2px; line-height: 1.55; color: var(--dark); overflow-wrap: anywhere; }
-.idea-rules { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-.idea-rules > div { min-width: 0; padding: 13px 14px; border: 1px solid color-mix(in srgb, var(--accent-text) 18%, var(--border)); border-top: 2px solid color-mix(in srgb, var(--accent-text) 48%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); transition: border-color .16s ease; }
-.idea-rules > div:hover { border-color: color-mix(in srgb, var(--accent-text) 35%, var(--border)); }
-.idea-rules small { display: block; margin-bottom: 6px; color: var(--accent-text); font-size: 11px; font-weight: 650; letter-spacing: .04em; }
+.idea-rules { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; border: 1px solid var(--border); border-radius: 6px; overflow: hidden; background: var(--surface-soft); }
+.idea-rules > div { min-width: 0; padding: 11px 13px; border-right: 1px solid var(--border); }
+.idea-rules > div:last-child { border-right: 0; }
+.idea-rules small { display: block; margin-bottom: 5px; color: var(--muted); font-size: 11px; font-weight: 600; }
 .idea-rules p { margin: 0; color: var(--dark); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .idea-card footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
 .idea-card footer time { margin-left: auto; color: var(--muted); font-size: 12px; }
@@ -219,6 +219,8 @@ onMounted(load)
   .idea-card header { align-items: flex-start; }
   .idea-card footer time { margin-left: 0; }
   .idea-rules { grid-template-columns: 1fr; }
+  .idea-rules > div { border-right: 0; border-bottom: 1px solid var(--border); }
+  .idea-rules > div:last-child { border-bottom: 0; }
   .idea-fields { grid-template-columns: 1fr; padding-inline: 16px; }
   .idea-fields .span-two { grid-column: auto; }
   .idea-form .form-actions { align-items: stretch; flex-direction: column; padding-inline: 16px; }

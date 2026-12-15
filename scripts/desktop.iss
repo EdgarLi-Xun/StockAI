@@ -42,6 +42,11 @@ UsePreviousAppDir=yes
 
 [Tasks]
 Name: desktopicon; Description: "创建桌面快捷方式"; GroupDescription: "附加图标:"; Flags: unchecked
+Name: autostart; Description: "登录 Windows 时在托盘自动启动（用于 08:00/16:00/周日自动研究计划）"; GroupDescription: "启动项:"; Flags: unchecked
+
+[Registry]
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "StockAI"; ValueData: """{app}\StockAI.exe"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "StockAI"; Flags: dontcreatekey uninsdeletevalue
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

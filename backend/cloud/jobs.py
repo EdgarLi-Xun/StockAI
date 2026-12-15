@@ -163,10 +163,10 @@ def recover(store):
                 c.execute("UPDATE personal_jobs SET status='queued',lease_owner=NULL,lease_until=NULL,next_attempt_at=?,snapshot_json=? WHERE id=?",(resume_at,json_text(snap),r["id"]))
                 if r['kind']=='assistant':
                     c.execute("UPDATE assistant_requests SET status='queued',updated_at=? WHERE job_id=? AND user_id=? AND status IN('running','validating')",(stamp(),r['id'],r['user_id']))
-        # 账号邮件可以续用同一令牌，任务失败邮件在交付不确定时保留状态供核对。
-        c.execute("UPDATE mail_outbox SET state='retry',next_at=? WHERE state='sending' AND purpose<>?",(stamp(),mail.TASK_FAILURE))
+        # 账号邮件可以续用同一令牌。失败告警和报告邮件在交付不确定时保留状态，避免重发。
+        c.execute("UPDATE mail_outbox SET state='retry',next_at=? WHERE state='sending' AND purpose NOT IN (?,?)",(stamp(),mail.TASK_FAILURE,mail.REPORT))
         c.execute("""UPDATE mail_outbox SET state='uncertain',error_code='DELIVERY_UNCERTAIN',payload_json=NULL
-            WHERE state='sending' AND purpose=?""",(mail.TASK_FAILURE,))
+            WHERE state='sending' AND purpose IN (?,?)""",(mail.TASK_FAILURE,mail.REPORT))
         c.execute("UPDATE site_jobs SET status='failed',finished_at=?,error_code='PROCESS_RESTARTED' WHERE status='running'",(stamp(),))
 
 
@@ -178,7 +178,7 @@ def _log(store,job,message,level="info"):
 
 
 # 校验最终事实并在短期发布锁内写入报告、候选、任务结果和通知。
-def publish(store,job,facts,text,meta,error):
+def publish(store,job,facts,text,meta,error,keys=None):
     uid=job["user_id"];snap=json.loads(job["snapshot_json"]);value=copy.deepcopy(facts)
     value["source_facts"]=copy.deepcopy(facts)
     if text and text["candidates"]:
@@ -219,6 +219,7 @@ def publish(store,job,facts,text,meta,error):
         result={"report_id":ident,"candidate_count":len(value["candidates"]),"ai_status":value["ai_status"],"version":version}
         c.execute("UPDATE personal_jobs SET status='success',finished_at=?,result_json=?,error_code=?,lease_until=NULL WHERE id=? AND user_id=?",(stamp(),json_text(result),error,job["id"],uid))
         c.execute("INSERT INTO personal_notifications(user_id,ts,level,message) VALUES(?,?,?,?)",(uid,stamp(),"info" if text else "warning",f"研究报告第{version}版已归档"+("；"+models.MESSAGES.get(error,error) if error else "")))
+        mail.queue_report(store,keys,c,uid,ident,stamp())
     return result
 
 
@@ -292,7 +293,7 @@ def run(store,keys,job,transport=None):
         if daily and job["target_date"]!=facts["report_date"]:
             raise models.ModelError("NO_HISTORICAL_CATCHUP")
         can_delay = False
-        return publish(store,job,facts,text,meta,error)
+        return publish(store,job,facts,text,meta,error,keys)
     except (AuthError,models.ModelError) as exc:
         code=exc.code
     except Exception as exc:
@@ -387,8 +388,12 @@ def retry(store,uid,ident):
 def list_jobs(store,uid):
     rows=store.query("""SELECT j.id,j.logical_key,j.kind,j.target_date,j.status,j.automatic,j.created_at,j.started_at,
         j.finished_at,j.error_code,j.result_json,j.run_attempts,
-        CASE WHEN j.status='queued' THEN j.next_attempt_at END next_attempt_at,m.state failure_mail_state
-        FROM personal_jobs j LEFT JOIN mail_outbox m ON m.id='task-failure:'||j.id AND m.user_id=j.user_id
+        CASE WHEN j.status='queued' THEN j.next_attempt_at END next_attempt_at,
+        fail_mail.state failure_mail_state,report_mail.state report_mail_state
+        FROM personal_jobs j
+        LEFT JOIN mail_outbox fail_mail ON fail_mail.id='task-failure:'||j.id AND fail_mail.user_id=j.user_id
+        LEFT JOIN mail_outbox report_mail ON report_mail.user_id=j.user_id
+            AND report_mail.id='report:'||json_extract(j.result_json,'$.report_id')
         WHERE j.user_id=? ORDER BY j.created_at DESC,j.target_date DESC LIMIT 100""",(uid,))
     for row in rows:
         row["result"]=json.loads(row.pop("result_json") or "null");row["error"]=JOB_MESSAGES.get(row["error_code"],row["error_code"])

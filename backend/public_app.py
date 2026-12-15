@@ -11,6 +11,7 @@ import math
 import sqlite3
 import uuid
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import datetime,timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -196,6 +197,34 @@ def create_app(cfg=None):
             with rt(request).store.publish_lock:
                 return lan_state(save_lan(cfg.erasures,payload.get("enabled"),payload.get("networks")))
 
+        @app.get("/api/desktop/ollama")
+        def desktop_ollama(request:Request,a:Actor=Depends(admin)):
+            from desktop.host import read_ollama_url
+            if not loopback_request(request):
+                raise AuthError("LOCAL_ONLY","请在桌面应用或本机浏览器管理本机 Ollama",403)
+            url=read_ollama_url(cfg.erasures)
+            return models.local_ollama_health(url)
+
+        @app.post("/api/desktop/ollama")
+        def desktop_ollama_save(payload:dict,request:Request,a:Actor=Depends(admin)):
+            from desktop.host import save_ollama_url
+            if not loopback_request(request):
+                raise AuthError("LOCAL_ONLY","请在桌面应用或本机浏览器管理本机 Ollama",403)
+            runtime=rt(request)
+            with runtime.store.publish_lock:
+                saved=save_ollama_url(cfg.erasures,payload.get("url",""))
+                runtime.store.cfg=replace(runtime.store.cfg,ollama_url=saved)
+                runtime.cfg=runtime.store.cfg
+            return models.local_ollama_health(saved)
+
+        @app.post("/api/desktop/local-openai")
+        def desktop_local_openai(payload:dict,request:Request,a:Actor=Depends(admin)):
+            if not loopback_request(request):
+                raise AuthError("LOCAL_ONLY","请在桌面应用或本机浏览器检查本机模型",403)
+            if not isinstance(payload,dict):
+                raise ValueError("请填写本机 OpenAI 兼容地址")
+            return models.probe_local_openai(payload.get("url",""),payload.get("model"),payload.get("api_key"))
+
         @app.post("/api/desktop/setup")
         def desktop_setup(payload:dict,request:Request):
             # 仅首次在本机创建账号；仍受同源、CSRF 和事务竞争保护。
@@ -316,7 +345,24 @@ def create_app(cfg=None):
     # 根据本人默认配置和站点模型开关返回可用性提示。
     @app.get("/api/me/model/health")
     def model_health(request:Request,a:Actor=Depends(user)):
-        fixed=models.snapshot(rt(request).store,a.id)
+        runtime=rt(request)
+        store=runtime.store
+        fixed=models.snapshot(store,a.id)
+        if cfg.desktop_mode and fixed and fixed["provider"]=="ollama":
+            state=models.local_ollama_health(store.cfg.ollama_url,fixed["model"])
+            return {"available":state["available"] and state["model_installed"],"configured":True,"provider":"ollama","model":fixed["model"],"models":state["models"],"url":state["url"],"message":state["message"]}
+        if cfg.desktop_mode and fixed and fixed["provider"]=="local_openai":
+            key=None
+            cred_id=fixed.get("credential_id")
+            if cred_id:
+                cred=store.one("SELECT * FROM model_credentials WHERE id=? AND user_id=? AND profile_id=? AND revoked_at IS NULL AND envelope_json IS NOT NULL",(cred_id,a.id,fixed["profile_id"]))
+                if cred:
+                    try:
+                        key=runtime.keys.open(cred["envelope_json"],site=store.site_id,user=a.id,resource=cred["id"],purpose="model-key")
+                    except Exception:
+                        key=None
+            state=models.local_openai_health(fixed["base_url"],fixed["model"],key)
+            return {"available":state["available"] and state["model_installed"],"configured":True,"provider":"local_openai","model":fixed["model"],"models":state["models"],"url":state["url"],"message":state["message"]}
         return {"available":False,"configured":fixed is not None,"message":"已选择个人默认配置；连接结果请查看模型配置中的测试任务" if fixed else "尚未选择个人默认模型；可以先生成规则报告"}
 
     # 返回本人自选证券与共享行情、风险和预算状态。
@@ -369,6 +415,10 @@ def create_app(cfg=None):
         if any(not isinstance(row,dict) for row in data):
             raise ValueError("每项证券必须为对象")
         return market.import_watch(rt(request).store,a.id,data)
+    # 按需导入 PRD 初版 43 项研究清单；仅补充尚未关注的证券，不覆盖已有自选设置。
+    @app.post("/api/me/watchlist/preset")
+    def preset_watchlist(request:Request,a:Actor=Depends(user)):
+        return market.seed_preset_watch(rt(request).store,a.id)
     # 读取指定证券的共享资料及本人可访问的相关研究数据。
     @app.get("/api/me/instruments/{ident}")
     def detail(ident:str,request:Request,timeframe:str="1d",a:Actor=Depends(user)):
@@ -442,7 +492,7 @@ def create_app(cfg=None):
         weekly_rule="每周日，恢复后补跑最近一次" if cfg.desktop_mode else "每周日，仅补跑当天"
         plans=[{"kind":kind,"label":name,"time":getattr(p,time),"enabled":getattr(p,enabled),"timezone":"Asia/Shanghai","rule":rule+(" · 已开启" if getattr(p,enabled) else " · 未开启")} for kind,name,time,enabled,rule in (("standard","标准版早报","morning_time","morning_enabled","每天，仅补跑当天"),("closing","交易日收盘跟踪","closing_time","closing_enabled","仅已确认交易日"),("full","周日深度复盘","weekly_time","weekly_enabled",weekly_rule))]
         store=rt(request).store
-        return {**jobs.list_jobs(store,a.id),"shared_jobs":collector.list_jobs(store) if a.role=='admin' else [],"schedule":{"plans":plans,"enabled":any(x["enabled"] for x in plans),"catch_up":"恢复后补跑当天到期的早报和收盘任务。已错过的计划会记录原日期。","task_failure_email_enabled":p.task_failure_email_enabled,"smtp_configured":smtp_settings.configured(store)}}
+        return {**jobs.list_jobs(store,a.id),"shared_jobs":collector.list_jobs(store) if a.role=='admin' else [],"schedule":{"plans":plans,"enabled":any(x["enabled"] for x in plans),"catch_up":"恢复后补跑当天到期的早报和收盘任务。已错过的计划会记录原日期。","task_failure_email_enabled":p.task_failure_email_enabled,"report_email_enabled":p.report_email_enabled,"smtp_configured":smtp_settings.configured(store)}}
     # 按个人设置与模型快照提交研究任务。
     @app.post("/api/me/jobs")
     def run_job(payload:dict,request:Request,a:Actor=Depends(user)):

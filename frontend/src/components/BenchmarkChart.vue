@@ -18,8 +18,8 @@ const chart=computed(()=>{
   if(!selected.length)return null
   const first=selected[0],firstHold=held.get(first.ts.slice(0,10)).equity
 // 策略和买入持有分别以共同起点权益归一化为 100，保留费用与剩余现金影响。
-  const curves=[{name:'策略',color:appearancePalette.value.accentText,values:selected.map((p:any)=>p.equity/first.equity*100)},{name:'买入持有',color:'#bb9652',values:selected.map((p:any)=>held.get(p.ts.slice(0,10)).equity/firstHold*100)}]
-  if(observed.size)curves.push({name:'价格指数（观察）',color:'#8c91bd',values:selected.map((p:any)=>observed.get(p.ts.slice(0,10)).index)})
+  const curves=[{name:'策略',color:appearancePalette.value.accentText,values:selected.map((p:any)=>p.equity/first.equity*100)},{name:'买入持有',color:appearancePalette.value.benchmarkHold || '#b28638',values:selected.map((p:any)=>held.get(p.ts.slice(0,10)).equity/firstHold*100)}]
+  if(observed.size)curves.push({name:'价格指数（观察）',color:appearancePalette.value.benchmarkIndex || '#6c74a8',values:selected.map((p:any)=>observed.get(p.ts.slice(0,10)).index)})
 // 根据全部可见曲线计算纵轴范围，并留出最小边距以免平坦曲线除以零。
   const all=curves.flatMap(c=>c.values);const low=Math.min(100,...all),high=Math.max(100,...all),padding=Math.max((high-low)*.15,.5),min=low-padding,max=high+padding
 // 将归一化数值映射到固定 SVG 视口，横轴按共同观测点等距排列。
@@ -28,21 +28,21 @@ const chart=computed(()=>{
 })
 </script>
 <!-- 区间切换后同步显示图例、共同区间和观察口径，缺少数据时明确提示。 -->
-<template><div class="benchmark-chart"><div class="benchmark-toolbar"><b>共同起点归一化 · 100</b><label>独立区间<select v-model="part"><option value="full">全区间</option><option value="in_sample">样本内</option><option value="out_of_sample">样本外</option></select></label></div><template v-if="chart"><svg viewBox="0 0 760 240" role="img" aria-label="策略、买入持有及可用价格指数的共同区间归一化曲线"><line x1="52" x2="732" y1="30" y2="30" class="grid-line" /><line x1="52" x2="732" y1="195" y2="195" class="grid-line" /><line x1="52" x2="732" :y1="chart.y100" :y2="chart.y100" class="base-line" stroke-dasharray="4 4"/><text x="8" y="34">{{chart.top}}</text><text x="8" y="198">{{chart.bottom}}</text><text x="52" y="226">{{chart.first}}</text><text x="732" y="226" text-anchor="end">{{chart.last}}</text><path v-for="c in chart.curves" :key="c.name" :d="c.path" fill="none" :stroke="c.color" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><title>{{c.name}} · 末值 {{c.values.at(-1)?.toFixed(2)}}</title></path></svg><div class="benchmark-legend"><span v-for="c in chart.curves" :key="c.name"><i :style="{background:c.color}"></i>{{c.name}} <b>{{c.values.at(-1)?.toFixed(2)}}</b></span></div><p>共同有效区间 {{chart.first}} 至 {{chart.last}}，{{chart.count}} 个观测点。各子区间独立起算；曲线归一化不代表费用、收益口径或风险敞口相同。</p></template><p v-else>暂无共同有效区间，不绘制基准曲线。</p></div></template>
+<template><div class="benchmark-chart"><div class="benchmark-toolbar"><b>共同起点归一化 · 100</b><label>独立区间<select v-model="part"><option value="full">全区间</option><option value="in_sample">样本内</option><option value="out_of_sample">样本外</option></select></label></div><template v-if="chart"><svg viewBox="0 0 760 240" role="img" aria-label="策略、买入持有及可用价格指数的共同区间归一化曲线"><line x1="52" x2="732" y1="30" y2="30" class="grid-line" /><line x1="52" x2="732" y1="195" y2="195" class="grid-line" /><line x1="52" x2="732" :y1="chart.y100" :y2="chart.y100" class="base-line" stroke-dasharray="4 4"/><text x="8" y="34">{{chart.top}}</text><text x="8" :y="chart.y100 + 3" class="base-label">100</text><text x="8" y="198">{{chart.bottom}}</text><text x="52" y="226">{{chart.first}}</text><text x="732" y="226" text-anchor="end">{{chart.last}}</text><path v-for="c in chart.curves" :key="c.name" :d="c.path" fill="none" :stroke="c.color" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><title>{{c.name}} · 末值 {{c.values.at(-1)?.toFixed(2)}}</title></path></svg><div class="benchmark-legend"><span v-for="c in chart.curves" :key="c.name"><i :style="{background:c.color}"></i>{{c.name}} <b>{{c.values.at(-1)?.toFixed(2)}}</b></span></div><p>共同有效区间 {{chart.first}} 至 {{chart.last}}，{{chart.count}} 个观测点。各子区间独立起算；曲线归一化不代表费用、收益口径或风险敞口相同。</p></template><p v-else>暂无共同有效区间，不绘制基准曲线。</p></div></template>
 <style scoped>/* 基准图使用外观变量适应深浅主题，窄屏时允许工具栏换行。 */
-.benchmark-chart{margin:24px 0;border:1px solid var(--border);border-radius:12px;padding:18px 20px;background:var(--surface-soft)}
+.benchmark-chart{margin:20px 0;border:1px solid var(--border);border-radius:8px;padding:16px 18px;background:var(--surface-soft)}
 .benchmark-toolbar{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;color:var(--dark)}
 .benchmark-toolbar b{font-weight:600}
 .benchmark-toolbar label{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:12px}
-.benchmark-toolbar select{font-size:12px;min-height:32px;padding:4px 10px;width:auto;border-radius:7px}
-.benchmark-chart svg{width:100%;max-height:300px;margin-top:14px}
-.benchmark-chart .grid-line{stroke:var(--border);stroke-opacity:.55}
-.benchmark-chart .base-line{stroke:var(--muted);stroke-opacity:.55}
+.benchmark-toolbar select{font-size:12px;min-height:30px;padding:4px 8px;width:auto;border-radius:6px}
+.benchmark-chart svg{width:100%;max-height:300px;margin-top:12px}
+.benchmark-chart .grid-line{stroke:var(--border);stroke-opacity:.6}
+.benchmark-chart .base-line{stroke:var(--muted);stroke-opacity:.5}
 .benchmark-chart text{font:11px system-ui;fill:var(--muted);font-variant-numeric:tabular-nums}
-.benchmark-legend{display:flex;justify-content:center;flex-wrap:wrap;gap:10px 18px;margin-top:6px;font-size:12px;color:var(--muted)}
-.benchmark-legend span{display:inline-flex;align-items:center;gap:7px;padding:4px 10px;border:1px solid var(--border);border-radius:999px;background:var(--surface);font-variant-numeric:tabular-nums}
+.benchmark-legend{display:flex;justify-content:flex-start;flex-wrap:wrap;gap:8px 20px;margin-top:8px;font-size:12px;color:var(--muted)}
+.benchmark-legend span{display:inline-flex;align-items:center;gap:7px;font-variant-numeric:tabular-nums}
 .benchmark-legend b{color:var(--dark);font-weight:600}
-.benchmark-legend i{width:12px;height:3px;border-radius:2px;display:block}
-.benchmark-chart p{font-size:11px;line-height:1.85;color:var(--muted);margin:16px 0 0}
-@media(max-width:700px){.benchmark-chart{padding:14px 12px}.benchmark-toolbar{font-size:12px;flex-wrap:wrap}.benchmark-legend{font-size:11px;gap:8px}.benchmark-chart p{font-size:11px}}
+.benchmark-legend i{width:12px;height:2px;display:block}
+.benchmark-chart p{font-size:11px;line-height:1.8;color:var(--muted);margin:14px 0 0}
+@media(max-width:700px){.benchmark-chart{padding:14px 12px}.benchmark-toolbar{font-size:12px;flex-wrap:wrap}.benchmark-legend{font-size:11px;gap:6px 14px}.benchmark-chart p{font-size:11px}}
 </style>

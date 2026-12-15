@@ -4,13 +4,14 @@ defineEmits<{ apply: [] }>()
 const value = (v: any) => typeof v === 'boolean' ? (v ? '开启' : '关闭') : v === null || v === undefined || v === '' ? '—' : String(v)
 const money = (v: any) => v === null || v === undefined ? '—' : Number(v).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const pct = (v: any) => v === null || v === undefined ? '—' : (Number(v) > 0 ? '+' : '') + Number(v).toFixed(2) + '%'
+const dir = (v: any) => v === null || v === undefined || Number(v) === 0 ? '' : Number(v) > 0 ? 'up' : 'down'
 const holding = (action: any) => action.quantity != null
 const applyLabel = (action: any) => action.kind === 'preferences' ? '应用配置' : action.kind === 'add_alert' ? '添加提醒' : action.kind === 'add_journal' ? '保存判断' : action.kind === 'add_topic' ? '创建课题' : action.kind === 'add_experiment' ? '加入实验队列' : action.already_exists && !holding(action) ? '已在自选中' : action.already_exists ? '更新持仓' : '添加到自选'
 </script>
 
 <template>
-  <section class="assistant-action" :aria-label="action.title">
-    <strong>{{ action.title }}</strong>
+  <section class="assistant-action" :class="{ 'is-applied': !!action.applied_at }" :aria-label="action.title">
+    <header class="assistant-action-head"><strong>{{ action.title }}</strong><span :class="['tag', action.applied_at ? 'green' : '']">{{ action.applied_at ? '已应用' : '待确认方案' }}</span></header>
     <dl v-if="action.kind === 'preferences'" class="assistant-action-changes">
       <template v-for="change in action.changes" :key="change.field">
         <dt>{{ change.label }}</dt><dd>{{ value(change.before) }} → <b>{{ value(change.after) }}</b></dd>
@@ -22,12 +23,12 @@ const applyLabel = (action: any) => action.kind === 'preferences' ? '应用配�
       <dl v-if="holding(action)" class="assistant-action-changes">
         <dt>持仓价</dt><dd>{{ value(action.previous_cost_price) }} → <b>{{ value(action.cost_price) }}</b></dd>
         <dt>持仓数量</dt><dd>{{ value(action.previous_quantity) }} → <b>{{ action.quantity }}</b></dd>
-        <dt>涨跌幅</dt><dd>{{ pct(action.position?.change_pct) }}</dd>
+        <dt>涨跌幅</dt><dd :class="dir(action.position?.change_pct)">{{ pct(action.position?.change_pct) }}</dd>
         <dt>持仓金额</dt><dd>{{ money(action.position?.market_value) }}</dd>
-        <dt>当天收益</dt><dd>{{ money(action.position?.daily_pnl) }}</dd>
-        <dt>当天收益率</dt><dd>{{ pct(action.position?.daily_return_pct) }}</dd>
-        <dt>总收益</dt><dd>{{ money(action.position?.total_pnl) }}</dd>
-        <dt>总收益率</dt><dd>{{ pct(action.position?.total_return_pct) }}</dd>
+        <dt>当天收益</dt><dd :class="dir(action.position?.daily_pnl)">{{ money(action.position?.daily_pnl) }}</dd>
+        <dt>当天收益率</dt><dd :class="dir(action.position?.daily_return_pct)">{{ pct(action.position?.daily_return_pct) }}</dd>
+        <dt>总收益</dt><dd :class="dir(action.position?.total_pnl)">{{ money(action.position?.total_pnl) }}</dd>
+        <dt>总收益率</dt><dd :class="dir(action.position?.total_return_pct)">{{ pct(action.position?.total_return_pct) }}</dd>
       </dl>
       <small v-if="holding(action)">按当前已存行情试算，不含费用。应用后随行情更新。</small>
       <small v-if="holding(action) && action.position?.market_price == null">暂无已存行情，持仓金额和收益会在行情就绪后显示。</small>
@@ -89,12 +90,14 @@ const applyLabel = (action: any) => action.kind === 'preferences' ? '应用配�
 </template>
 
 <style scoped>
-.assistant-action{margin:12px 0;padding:14px 16px;border:1px solid var(--border);border-left:3px solid var(--accent-text);border-radius:10px;background:var(--surface-soft);color:var(--dark);font-size:12px;line-height:1.75;overflow-wrap:anywhere;box-shadow:var(--shadow-xs,none)}
-.assistant-action>strong{display:block;font-size:13px;font-weight:600;color:var(--dark)}
-.assistant-action p{margin:7px 0;color:var(--dark)}
-.assistant-action small{display:block;color:var(--muted);margin:7px 0}
+.assistant-action{margin:10px 0;padding:13px 14px;border:1px solid var(--border);border-radius:8px;background:var(--surface-soft);color:var(--dark);font-size:12px;line-height:1.7;overflow-wrap:anywhere}
+.assistant-action.is-applied{border-color:color-mix(in srgb,var(--success) 26%,var(--border))}
+.assistant-action-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:4px}
+.assistant-action-head>strong{font-size:13px;font-weight:600;color:var(--dark)}
+.assistant-action p{margin:6px 0;color:var(--dark)}
+.assistant-action small{display:block;color:var(--muted);margin:6px 0}
 .assistant-action button{margin-top:8px}
-.assistant-action-changes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:8px 12px;margin:12px 0;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--surface)}
+.assistant-action-changes{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:6px 12px;margin:10px 0;padding:9px 11px;border:1px solid var(--border);border-radius:6px;background:var(--surface)}
 .assistant-action-changes dt{color:var(--muted)}
 .assistant-action-changes dd{margin:0;color:var(--dark);font-variant-numeric:tabular-nums}
 .assistant-action-changes dd b{color:var(--accent-text);font-weight:600}

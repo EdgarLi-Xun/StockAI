@@ -703,6 +703,133 @@ def test_server_ollama_uses_only_site_address(cloud,monkeypatch):
     assert 'Authorization' not in seen[0][2]
 
 
+# 验证本机 OpenAI 兼容地址只保留环回 /v1，且公网站点不能保存这种配置。
+def test_local_openai_address_is_loopback_only_and_desktop_only(cloud):
+    store,keys,_,_,_,uid=cloud
+    assert models.local_openai_address("http://localhost:8080")=="http://127.0.0.1:8080/v1"
+    assert models.local_openai_address("http://127.0.0.1:8080/v1/")=="http://127.0.0.1:8080/v1"
+    assert models.local_openai_address("http://[::1]:8080/v1")=="http://[::1]:8080/v1"
+    for bad in ("https://127.0.0.1:8080/v1","http://192.168.1.8:8080/v1","http://127.0.0.1/v1","http://127.0.0.1:8080/v1/chat","http://user:pass@127.0.0.1:8080/v1"):
+        with pytest.raises(ValueError):
+            models.local_openai_address(bad)
+    with pytest.raises(models.ModelError):
+        models.ProfileInput(name="公网不能改走本机",provider="openai_compatible",base_url="http://127.0.0.1:8080/v1",model="qwen4-35b-a3b",api_key="test-key-owner-1234")
+    with pytest.raises(ValueError,match="桌面端"):
+        models.save_profile(store,keys,uid,models.ProfileInput(name="Strata",provider="local_openai",model="qwen4-35b-a3b",base_url="http://127.0.0.1:8080/v1"))
+    store.cfg=replace(store.cfg,desktop_mode=True)
+    saved=models.save_profile(store,keys,uid,models.ProfileInput(name="Strata",provider="local_openai",model="qwen4-35b-a3b",base_url="http://localhost:8080"))
+    assert saved["base_url"]=="http://127.0.0.1:8080/v1" and saved["credential_status"]=="not_required" and saved["region"]=="local"
+
+
+# 验证 Strata 一类本机服务走 /v1/chat/completions，思考块和代码围栏不进入归档。
+def test_local_openai_chat_uses_openai_protocol_on_loopback(cloud,monkeypatch):
+    store,keys,_,_,_,uid=cloud
+    store.cfg=replace(store.cfg,desktop_mode=True)
+    saved=models.save_profile(store,keys,uid,models.ProfileInput(name="Strata Compact",provider="local_openai",model="qwen4-35b-a3b",base_url="http://localhost:8080/v1"))
+    models.set_default(store,uid,saved["id"])
+    seen=[]
+    class Sock:
+        def settimeout(self,*args):
+            return None
+        def getpeername(self):
+            return ("127.0.0.1",8080)
+    class Response:
+        status=200
+        def read(self,*args):
+            body="<think>先整理事实</think>\n```json\n"+OLLAMA_GOOD+"\n```"
+            return json.dumps({"choices":[{"message":{"content":body}}],"usage":{"prompt_tokens":4,"completion_tokens":6,"total_tokens":10,"unsafe":"drop"}}).encode()
+        def getheader(self,*args):
+            return "req-local-1"
+    class Connection:
+        def __init__(self,host,port,timeout):
+            assert host=="127.0.0.1" and port==8080
+            self.sock=Sock()
+        def connect(self):
+            return None
+        def request(self,method,path,body=None,headers=None):
+            seen.append((path,json.loads(body),headers or {}))
+        def getresponse(self):
+            return Response()
+        def close(self):
+            return None
+    monkeypatch.setattr(models.http.client,"HTTPConnection",Connection)
+    result=run_job(cloud)
+    assert result["ai_status"]=="generated" and len(seen)==1
+    path,payload,headers=seen[0]
+    assert path=="/v1/chat/completions" and payload["model"]=="qwen4-35b-a3b" and payload["stream"] is False
+    assert payload["max_tokens"]==4096 and "format" not in payload and "think" not in payload
+    assert "Authorization" not in headers
+    report=workspace.report_detail(store,uid,result["report_id"])["payload"]
+    assert report["market_context"]=="数据有限，保持谨慎"
+    assert "先整理事实" not in json_text(report)
+
+
+# 验证连接对端离开环回时，请求不会发出。
+def test_local_openai_rejects_non_loopback_peer(cloud,monkeypatch):
+    store,keys,_,_,_,uid=cloud
+    store.cfg=replace(store.cfg,desktop_mode=True)
+    saved=models.save_profile(store,keys,uid,models.ProfileInput(name="Strata",provider="local_openai",model="qwen4-35b-a3b",base_url="http://127.0.0.1:8080/v1"))
+    models.set_default(store,uid,saved["id"])
+    seen=[]
+    class Sock:
+        def settimeout(self,*args):
+            return None
+        def getpeername(self):
+            return ("8.8.8.8",8080)
+    class Connection:
+        def __init__(self,host,port,timeout):
+            self.sock=Sock()
+        def connect(self):
+            return None
+        def request(self,*args,**kwargs):
+            seen.append(args)
+        def close(self):
+            return None
+    monkeypatch.setattr(models.http.client,"HTTPConnection",Connection)
+    blocked=run_job(cloud)
+    assert seen==[]
+    report=workspace.report_detail(store,uid,blocked["report_id"])["payload"]
+    assert report["ai_error_code"]=="LOCAL_ADDRESS_REJECTED"
+
+
+# 验证可选 Key 只进入请求头，不进入报告或请求标识。
+def test_local_openai_optional_key_is_not_echoed(cloud,monkeypatch):
+    store,keys,_,_,_,uid=cloud
+    store.cfg=replace(store.cfg,desktop_mode=True)
+    secret="strata-local-key"
+    saved=models.save_profile(store,keys,uid,models.ProfileInput(name="Strata 带密钥",provider="local_openai",model="qwen4-35b-a3b",base_url="http://127.0.0.1:8080/v1",api_key=secret))
+    models.set_default(store,uid,saved["id"])
+    seen=[]
+    class Sock:
+        def settimeout(self,*args):
+            return None
+        def getpeername(self):
+            return ("127.0.0.1",8080)
+    class Response:
+        status=200
+        def read(self,*args):
+            return json.dumps({"choices":[{"message":{"content":OLLAMA_GOOD}}],"usage":{"total_tokens":3}}).encode()
+        def getheader(self,*args):
+            return secret
+    class Connection:
+        def __init__(self,host,port,timeout):
+            self.sock=Sock()
+        def connect(self):
+            return None
+        def request(self,method,path,body=None,headers=None):
+            seen.append(headers or {})
+        def getresponse(self):
+            return Response()
+        def close(self):
+            return None
+    monkeypatch.setattr(models.http.client,"HTTPConnection",Connection)
+    result=run_job(cloud)
+    assert result["ai_status"]=="generated" and seen[0]["Authorization"]=="Bearer "+secret
+    report=workspace.report_detail(store,uid,result["report_id"])
+    assert secret not in json_text(report)
+    assert store.one("SELECT provider_request_id FROM model_calls WHERE user_id=?",(uid,))["provider_request_id"]==""
+
+
 # 验证供应商回显的明文 Key 不会进入报告或请求标识。
 def test_provider_cannot_echo_plaintext_key_into_report_or_request_id(cloud):
     store,keys,auth,journal,admin,uid=cloud

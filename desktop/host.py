@@ -14,6 +14,9 @@ import sys
 import threading
 import time
 import urllib.request
+from urllib.parse import urlsplit
+
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 
 
 def discard_http_cache(cache: Path) -> None:
@@ -102,6 +105,42 @@ def save_lan(control,enabled,networks):
     return configured
 
 
+def validate_local_ollama_url(value):
+    if not isinstance(value,str) or not value.strip():
+        raise ValueError("请填写本机 Ollama HTTP 地址，例如 http://127.0.0.1:11434")
+    cleaned=value.strip()
+    parsed=urlsplit(cleaned)
+    try:
+        port=parsed.port
+    except ValueError:
+        raise ValueError("Ollama 端口无效") from None
+    if (
+        parsed.scheme!="http"
+        or (parsed.hostname or "").lower() not in {"127.0.0.1","localhost","::1"}
+        or parsed.username or parsed.password
+        or parsed.path not in {"","/"}
+        or parsed.query or parsed.fragment
+        or (port is not None and not 1<=port<=65535)
+    ):
+        raise ValueError("仅允许本机、不含凭据的 Ollama HTTP 地址（127.0.0.1 / localhost）")
+    return cleaned.rstrip("/")
+
+
+def read_ollama_url(control):
+    try:
+        value=json.loads((control/"desktop-ollama.json").read_text(encoding="utf-8"))
+        return validate_local_ollama_url(value.get("url") if isinstance(value,dict) else value)
+    except (OSError,ValueError):
+        return DEFAULT_OLLAMA_URL
+
+
+def save_ollama_url(control,url):
+    from backend.cloud.crypto import atomic_private
+    cleaned=validate_local_ollama_url(url)
+    atomic_private(control/"desktop-ollama.json",json.dumps({"url":cleaned}).encode("utf-8"))
+    return cleaned
+
+
 def local_config(home,port,background=True):
     from backend.config import ROOT
     from backend.cloud.config import CloudConfig
@@ -113,7 +152,7 @@ def local_config(home,port,background=True):
         recipient=next((line.split(":",1)[1].strip() for line in identity.read_text().splitlines() if line.startswith("# public key:")),"")
     control=home/"control"
     networks=read_lan(control)
-    return CloudConfig(data=home/"data",erasures=control,key_file=home/"secrets/keys.json",public_url=f"http://127.0.0.1:{port}",dev=True,desktop_mode=True,desktop_instance=instance_id(home),desktop_origins=local_origins(port,bool(networks)),desktop_lan_networks=networks,background=background,ollama_enabled=True,age_bin=str(tools/"age.exe"),age_recipient=recipient)
+    return CloudConfig(data=home/"data",erasures=control,key_file=home/"secrets/keys.json",public_url=f"http://127.0.0.1:{port}",dev=True,desktop_mode=True,desktop_instance=instance_id(home),desktop_origins=local_origins(port,bool(networks)),desktop_lan_networks=networks,background=background,ollama_url=read_ollama_url(control),ollama_enabled=True,age_bin=str(tools/"age.exe"),age_recipient=recipient)
 
 
 def prepare(home):

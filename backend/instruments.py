@@ -209,24 +209,32 @@ def verify(ident: str, payload: dict):
     return get(ident)
 
 
-# 初始化内置观察证券清单，保持重复执行时不新增重复记录。
-def seed():
-    if db.one("SELECT id FROM instruments LIMIT 1"):
-        return
+# 返回 PRD 初版 43 项研究清单，供本地初始化和桌面/公网按需导入共用。
+def initial_watchlist_items() -> list[InstrumentInput]:
     groups = {
         "原有自选": "603126:中材节能 601111:中国国航 002571:德力股份 000875:吉电股份 600115:中国东航 000911:南宁糖业 600121:郑州煤电 601939:建设银行 600804:鹏博士 600900:长江电力 600540:新赛股份 000425:徐工机械 601328:交通银行 000903:云内动力",
         "贵金属关联": " ".join(f"{ident.split(':')[1]}:{name}" for ident, name in METAL_LINKED_SECURITIES.items() if ident != "SH:518880"),
         "其他观察": "601601:中国太保 600519:贵州茅台 600031:三一重工 002284:亚太股份 000702:正虹科技 002173:创新医疗",
         "场内ETF": "159330:ETF名称待核验 159337:ETF名称待核验 159692:ETF名称待核验 159992:ETF名称待核验 159599:ETF名称待核验",
     }
+    items: list[InstrumentInput] = []
     for group, text in groups.items():
         for pair in text.split():
             sym, name = pair.split(":")
-            add(InstrumentInput(symbol=sym, market="SH" if sym.startswith("6") else "SZ", name=name, group_name=group, asset_class="etf" if group == "场内ETF" else "stock"))
+            items.append(InstrumentInput(symbol=sym, market="SH" if sym.startswith("6") else "SZ", name=name, group_name=group, asset_class="etf" if group == "场内ETF" else "stock"))
     extras = [("SH", "000001", "上证指数", "index", "市场指数"), ("SZ", "399001", "深证成指", "index", "市场指数"), ("SZ", "399006", "创业板指", "index", "市场指数"), ("HK", "00700", "腾讯控股（历史名称）", "stock", "海外观察"), ("US", "AAPL", "苹果", "stock", "海外观察"), ("FX", "XAUUSD", "伦敦金现货", "metal", "黄金白银"), ("FX", "XAGUSD", "伦敦银现货", "metal", "黄金白银"), ("SHFE", "AU0", "沪金主力连续", "future", "黄金白银"), ("SHFE", "AG0", "沪银主力连续", "future", "黄金白银")]
     extras += [("FUND", code, "场外基金名称待核验", "fund", "场外观察") for code in ("009047", "003591", "013965")]
     for market, sym, name, asset, group in extras:
-        add(InstrumentInput(symbol=sym, market=market, name=name, asset_class=asset, group_name=group))
+        items.append(InstrumentInput(symbol=sym, market=market, name=name, asset_class=asset, group_name=group))
+    return items
+
+
+# 初始化内置观察证券清单，保持重复执行时不新增重复记录。
+def seed():
+    if db.one("SELECT id FROM instruments LIMIT 1"):
+        return
+    for item in initial_watchlist_items():
+        add(item)
 
 
 def seed_metal_references(connection):

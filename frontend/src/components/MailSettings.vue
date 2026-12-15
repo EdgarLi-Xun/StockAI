@@ -22,8 +22,8 @@ const statusLabel = computed(() => {
 const statusText = computed(() => {
   if (saved.value && !form.enabled) return '已保存，但邮件发送未启用。不会改用部署环境中的 SMTP。'
   if (!saved.value && source.value === 'environment') return '当前发信使用部署环境变量。保存本页后改为使用这里的账号，授权码需要重新填写。'
-  if (configured.value) return '已启用。验证邮件和条件提醒会使用这组账号。'
-  return '尚未配置。验证邮件和条件提醒不会发出。'
+  if (configured.value) return '已启用。验证邮件、条件提醒和已开启的研究报告会使用这组账号。'
+  return '尚未配置。验证邮件、条件提醒和已开启的研究报告不会发出。'
 })
 function apply(value: any) {
   providers.value = value.providers
@@ -76,14 +76,14 @@ defineExpose({ dirty })
 <template>
   <form class="panel personal-form mail-settings" @submit.prevent="save">
     <div class="panel-heading">
-      <div><h2><Mail :size="18" />发信账号</h2><p>验证邮件和条件提醒使用这里的 SMTP。授权码只保存在本站点。</p></div>
+      <div><h2><Mail :size="18" />发信账号</h2><p>验证邮件、条件提醒和已开启的研究报告使用这里的 SMTP。授权码只保存在本站点。</p></div>
       <span v-if="loaded" :class="['tag', statusKind]">{{ statusLabel }}</span>
     </div>
     <p v-if="error" class="public-message error mail-alert" role="alert">{{ error }}</p>
     <p v-if="notice" class="public-message mail-alert" role="status">{{ notice }}</p>
     <label class="mail-switch">
       <input v-model="form.enabled" type="checkbox" />
-      <span><strong>启用邮件发送</strong><small>关闭后账号仍会保存，但验证邮件和条件提醒不会发出。</small></span>
+      <span><strong>启用邮件发送</strong><small>关闭后账号仍会保存，但验证邮件、条件提醒和已开启的研究报告不会发出。</small></span>
     </label>
     <div class="mail-columns">
       <div class="form-grid">
@@ -120,8 +120,8 @@ defineExpose({ dirty })
 .mail-settings h2 { display: flex; align-items: center; gap: 8px; }
 .mail-settings h2 svg { color: var(--accent-text); }
 .mail-alert { margin: 0 24px 16px; }
-.mail-switch { display: flex; flex-direction: row; align-items: flex-start; gap: 12px; margin: 0 24px 8px; padding: 15px 16px; border: 1px solid color-mix(in srgb, var(--accent-text) 20%, var(--border)); border-radius: 10px; background: color-mix(in srgb, var(--accent-soft) 60%, var(--surface)); cursor: pointer; transition: border-color .16s ease, background-color .16s ease; }
-.mail-switch:hover { border-color: color-mix(in srgb, var(--accent-text) 40%, var(--border)); }
+.mail-switch { display: flex; flex-direction: row; align-items: flex-start; gap: 12px; margin: 0 24px 8px; padding: 14px 16px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-soft); cursor: pointer; transition: border-color .14s ease; }
+.mail-switch:hover { border-color: color-mix(in srgb, var(--muted) 40%, var(--border)); }
 .mail-switch input { width: 15px; height: 15px; margin-top: 3px; flex-shrink: 0; }
 .mail-switch span { display: grid; gap: 4px; }
 .mail-switch strong { color: var(--dark); font-size: 14px; font-weight: 600; }

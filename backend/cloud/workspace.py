@@ -11,7 +11,7 @@ from backend.collectors import fresh_reasons
 from backend.config import Fees,STRATEGY_VERSION,now,timestamp
 from . import VERSION
 from backend.research import attach_full_evidence,resample_weekly
-from backend.report_facts import attach_metal_study,attach_metals,closing_followup,excluded_security,rank_candidates
+from backend.report_facts import METAL_NAMES,attach_metal_study,attach_metals,closing_followup,excluded_security,rank_candidates
 from . import market
 from .auth import AuthError
 from .preferences import get_preferences,Preferences
@@ -66,8 +66,20 @@ def facts(store,uid,mode,prefs=None,*,scheduled_for=None,context_update=None,mar
         last=bars[-1] if bars else None
         latest_bars[item["id"]] = last
         if item["market"] not in {"SH","SZ"} or item["asset_class"] not in {"stock","etf"}:
-            if last:
-                aux.append({"instrument_id":item["id"],"name":item["name"],"symbol":item["symbol"],"market":item["market"],"price":last["close"],"quote_time":last["ts"],"source_url":last["source_url"]})
+            if item["id"] in METAL_NAMES or item["asset_class"] in {"metal","future"}:
+                continue
+            observed=store.one("SELECT payload_json FROM market_quotes WHERE instrument_id=?",(item["id"],))
+            quote=last if last else (json.loads(observed["payload_json"]) if observed else None)
+            if quote and quote.get("close",quote.get("price")) is not None and quote.get("source_url"):
+                sid="s"+str(len(sources)+1)
+                price=quote.get("close",quote.get("price"))
+                quote_time=quote.get("ts",quote.get("quote_time"))
+                source_name=quote.get("source","")
+                fetched_at=quote.get("fetched_at")
+                sources.append({"id":sid,"instrument_id":item["id"],"url":quote["source_url"],"source":source_name,"quote_time":quote_time,"collected_at":fetched_at})
+                aux.append({"instrument_id":item["id"],"name":item["name"],"symbol":item["symbol"],"market":item["market"],"asset_class":item["asset_class"],"price":price,"quote_time":quote_time,"source":source_name,"source_url":quote["source_url"],"fetched_at":fetched_at,"currency":quote.get("currency") or (quote.get("metadata") or {}).get("currency"),"unit":quote.get("unit") or (quote.get("metadata") or {}).get("price_unit"),"observation_only":True,"source_ids":[sid]})
+            else:
+                aux.append({"instrument_id":item["id"],"name":item["name"],"symbol":item["symbol"],"market":item["market"],"asset_class":item["asset_class"],"price":None,"status":"unavailable","observation_only":True})
             continue
         reasons=market.risk_reasons(item,prefs,risk_at)+fresh_reasons(last,ctx);stats=analytics.indicators(bars);reasons+=stats["missing"]
         if market_update in {"failed", "unavailable", "pending"}:

@@ -12,7 +12,7 @@ from backend import analytics,trading_status
 from backend.budget import budget_check,dec,money
 from backend.config import now,timestamp
 from backend.collectors import fresh_reasons, newer_spot
-from backend.instruments import DISCLOSURE_UNVERIFIED,InstrumentInput,Rules,disclosure_unverified,name_risk,official_url,review_evidence
+from backend.instruments import DISCLOSURE_UNVERIFIED,InstrumentInput,Rules,disclosure_unverified,initial_watchlist_items,name_risk,official_url,review_evidence
 from backend.report_facts import quote_stale
 from .auth import AuthError
 from .collector import queue_names
@@ -121,6 +121,27 @@ def import_watch(store,uid,rows):
     return {"imported":len(validated),"duplicates":len(rows)-len(validated)}
 
 
+# 按需导入 PRD 初版 43 项研究清单；仅补充尚未关注的证券，不覆盖已有分组、置顶或持仓。
+def seed_preset_watch(store,uid):
+    items=initial_watchlist_items()
+    with store.user_lock(uid),store.tx(immediate=True) as c:
+        if not store.active(uid,c=c):
+            raise AuthError("ACCOUNT_DISABLED","账号不可用",403)
+        existing={r[0] for r in c.execute("SELECT instrument_id FROM user_watchlist WHERE user_id=?",(uid,))}
+        targets={f"{v.market}:{v.symbol}":v for v in items}
+        if len(existing|set(targets))>300:
+            raise ValueError("个人自选最多300只；本次未导入初始清单")
+        added=0
+        ts=stamp()
+        for ident,v in targets.items():
+            rules=Rules(price_tick="0.001" if v.asset_class=="etf" else "0.01")
+            initial_name=v.name if v.market not in {"SH","SZ"} or v.asset_class=="index" or "待核验" in v.name else f"{v.name}（待核验）"
+            c.execute("INSERT OR IGNORE INTO instruments(id,symbol,market,name,asset_class,group_name,watched,rules_json) VALUES(?,?,?,?,?,'',0,?)",(ident,v.symbol,v.market,initial_name,v.asset_class,rules.model_dump_json()))
+            added+=c.execute("INSERT OR IGNORE INTO user_watchlist(user_id,instrument_id,group_name,pinned,created_at) VALUES(?,?,?,0,?)",(uid,ident,v.group_name,ts)).rowcount
+        queue_names(store,c=c)
+    return {"added":added,"existing":len(targets)-added,"total":len(targets)}
+
+
 # 只更新本人自选的分组和置顶信息。
 def patch_watch(store,uid,ident,payload):
     if set(payload)-{"group_name","pinned"}:
@@ -163,16 +184,27 @@ def detail(store,uid,ident,timeframe="1d",prefs=None):
     prefs=prefs or get_preferences(store,uid);item=instrument(store,ident)
     bars=bars_for(store,ident,timeframe);last=bars[-1] if bars else None
     observed=store.one("SELECT payload_json FROM market_quotes WHERE instrument_id=?",(ident,))
-    item.update(bars=bars,indicators=analytics.indicators(bars),quote=last,observation=json.loads(observed["payload_json"]) if observed else None,change_pct=(last["close"]/bars[-2]["close"]-1)*100 if len(bars)>1 else None)
-    item["exclusion_reasons"]=risk_reasons(item,prefs)+fresh_reasons(last,calendar(store))
+    observation=json.loads(observed["payload_json"]) if observed else None
+    ordinary=item["market"] in {"SH","SZ"} and item["asset_class"] in {"stock","etf"}
+    item.update(bars=bars,indicators=analytics.indicators(bars),quote=last,observation=observation,observation_only=not ordinary,change_pct=(last["close"]/bars[-2]["close"]-1)*100 if len(bars)>1 else None)
+    item["exclusion_reasons"]=risk_reasons(item,prefs)+fresh_reasons(last,calendar(store)) if ordinary else ["仅供独立观察，不参与普通模拟候选"]
     item["budget"]=None
-    if last and item["asset_class"] in {"stock","etf"}:
+    if last and ordinary:
         # 单只报价对不齐最小变动价位时留空预算，避免整份自选列表失败。
         try:
             item["budget"]=budget_check(last["close"],item["rules"],item["asset_class"],prefs.fees,prefs.budget)
         except ValueError as exc:
             item["exclusion_reasons"].append(str(exc))
     _show_spot(item)
+    # 没有日线且非盘中最新价（例如场外基金净值或贵金属观察报价）时，仍展示已存档的观察报价。
+    if not item["quote"] and isinstance(observation,dict) and observation.get("price") not in (None,""):
+        item["quote"]={
+            "price":observation["price"],"close":observation["price"],
+            "ts":observation.get("quote_time"),"source":observation.get("source"),
+            "source_url":observation.get("source_url"),"fetched_at":observation.get("fetched_at"),
+            "unit":observation.get("unit"),"currency":observation.get("currency"),
+            "kind":observation.get("kind"),"timestamp_basis":observation.get("timestamp_basis",observation.get("timezone","")),
+        }
     return item
 
 

@@ -25,16 +25,16 @@ const coverage = (count: unknown, total: unknown) => {
 const quoteCoverage = computed(() => coverage(stats.value?.quote_count, stats.value?.watch_count))
 const verifiedCoverage = computed(() => coverage(stats.value?.verified_count, stats.value?.watch_count))
 const attention = computed(() => {
-  const items: { icon: typeof Database, title: string, note: string, route: string, action: string }[] = []
+  const items: { icon: typeof Database, title: string, note: string, route: string, action: string, tone: 'danger' | 'warning' | 'info' }[] = []
   if (!stats.value) return items
   const missing = Math.max(0, stats.value.watch_count - stats.value.quote_count)
-  if (missing) items.push({ icon: Database, title: `${missing} 只证券缺少行情`, note: '补充来源与报价时间后再研究', route: props.publicMode ? 'readiness' : 'watchlist', action: '补充' })
+  if (missing) items.push({ icon: Database, title: `${missing} 只证券缺少行情`, note: '补充来源与报价时间后再研究', route: props.publicMode ? 'readiness' : 'watchlist', action: '补充', tone: 'warning' })
   const unchecked = (props.dashboard.watchlist || []).filter((row: any) => !row.observation_only && row.exclusion_reasons?.length).length
-  if (unchecked) items.push({ icon: ShieldCheck, title: `${unchecked} 只证券待核验`, note: '查看产品规则、公告与排除原因', route: props.publicMode ? 'readiness' : 'watchlist', action: '去核验' })
+  if (unchecked) items.push({ icon: ShieldCheck, title: `${unchecked} 只证券待核验`, note: '查看产品规则、公告与排除原因', route: props.publicMode ? 'readiness' : 'watchlist', action: '去核验', tone: 'warning' })
   const unfinished = (props.dashboard.jobs || []).filter((job: any) => ['failed', 'partial', 'interrupted'].includes(job.status)).length
-  if (unfinished) items.push({ icon: RefreshCw, title: `${unfinished} 项近期任务需处理`, note: '查看执行结果与日志', route: 'jobs', action: '查看' })
+  if (unfinished) items.push({ icon: RefreshCw, title: `${unfinished} 项近期任务需处理`, note: '查看执行结果与日志', route: 'jobs', action: '查看', tone: 'danger' })
   const unread = (props.dashboard.notifications || []).filter((notice: any) => !notice.read).length
-  if (unread) items.push({ icon: Bell, title: `${unread} 条未读任务通知`, note: '从任务中心查看对应执行结果', route: 'jobs', action: '查看' })
+  if (unread) items.push({ icon: Bell, title: `${unread} 条未读任务通知`, note: '从任务中心查看对应执行结果', route: 'jobs', action: '查看', tone: 'info' })
   return items.slice(0, 4)
 })
 // 准备度只展示覆盖率，不把候选名额算进核验进度。
@@ -90,7 +90,7 @@ const readiness = computed(() => [
         </header>
         <div class="pulse-toolbar">
           <div class="pulse-index-tabs" aria-label="选择市场指数">
-            <button v-for="index in indices" :key="index.id" :aria-pressed="activeIndex===index.id" @click="emit('index',index.id)">{{ index.name }}</button>
+            <button v-for="index in indices" :key="index.id" :aria-pressed="activeIndex===index.id" @click="emit('index',index.id)"><span>{{ index.name }}</span><small v-if="index.change_pct != null" :class="['pulse-tab-pct', direction(index.change_pct)]">{{ pct(index.change_pct) }}</small></button>
             <span v-if="!indices.length" class="muted">等待指数数据</span>
           </div>
           <div class="pulse-range" aria-label="显示范围"><button v-for="period in [30,90]" :key="period" :aria-pressed="range===period" @click="range=period">{{ period }} 期</button></div>
@@ -113,7 +113,7 @@ const readiness = computed(() => [
         <section class="overview-card insights-card" aria-labelledby="insights-heading">
         <header class="overview-card-heading"><h2 id="insights-heading">研究提醒</h2><span class="overview-count">{{ attention.length }}</span></header>
         <div class="insight-list">
-          <button v-for="item in attention" :key="item.title" class="insight-item" @click="emit('navigate',item.route)"><span class="insight-icon"><component :is="item.icon" :size="17"/></span><span class="insight-copy"><strong>{{ item.title }}</strong><small>{{ item.note }}</small></span><span class="insight-action">{{ item.action }}</span></button>
+          <button v-for="item in attention" :key="item.title" class="insight-item" @click="emit('navigate',item.route)"><span :class="['insight-icon', 'tone-' + item.tone]"><component :is="item.icon" :size="16"/></span><span class="insight-copy"><strong>{{ item.title }}</strong><small>{{ item.note }}</small></span><span class="insight-action">{{ item.action }}</span></button>
         </div>
         <div v-if="!attention.length" class="overview-blank"><span class="overview-empty-icon"><ShieldCheck :size="24"/></span><h3>{{ stats?.watch_count ? '暂无待处理事项' : '从第一只自选开始' }}</h3><p>{{ stats?.watch_count ? '行情缺失、核验与任务异常会显示在这里。' : '添加自选后，在这里关注数据与核验状态。' }}</p><button v-if="!stats?.watch_count && canEdit" class="text-button" @click="emit('add')">添加自选<ArrowRight :size="14"/></button></div>
       </section>
@@ -140,7 +140,7 @@ const readiness = computed(() => [
 
     <section v-if="dashboard?.metals?.length" class="overview-metals-strip" aria-label="贵金属行情">
       <button class="metals-strip-label" @click="emit('navigate','metals')">黄金与白银<ArrowUpRight :size="14"/></button>
-      <div v-for="metal in dashboard.metals.slice(0,2)" :key="metal.id" class="metals-strip-item"><span>{{ metal.id==='FX:XAUUSD'?'伦敦金现货':metal.id==='FX:XAGUSD'?'伦敦银现货':metal.name || metal.id }}</span><strong>{{ fmt(metal.price) }}</strong><small>{{ metal.quote_time ? dateTime(metal.quote_time) : '等待报价' }}{{ metal.quote_time && metal.stale?' · 已过期':'' }}</small></div>
+      <div v-for="metal in dashboard.metals.slice(0,2)" :key="metal.id" class="metals-strip-item"><em :class="['metal-strip-symbol', { silver: metal.id === 'FX:XAGUSD' }]">{{ metal.id === 'FX:XAGUSD' ? 'Ag' : 'Au' }}</em><span>{{ metal.id==='FX:XAUUSD'?'伦敦金现货':metal.id==='FX:XAGUSD'?'伦敦银现货':metal.name || metal.id }}</span><strong>{{ fmt(metal.price) }}</strong><small>{{ metal.quote_time ? dateTime(metal.quote_time) : '等待报价' }}{{ metal.quote_time && metal.stale?' · 已过期':'' }}</small></div>
       <small class="metals-strip-source">{{ dashboard.metals[0]?.source || '行情提供方' }} · 美元 / 金衡盎司</small>
     </section>
   </div>

@@ -8,7 +8,7 @@ export const workspaceSections: { label: string, items: WorkspaceItem[] }[] = [
     { id: 'watchlist', label: '证券工作台', icon: 'ChartCandlestick', tabs: [
       { id: 'watchlist', label: '自选证券' }, { id: 'market', label: '市场行情' }, { id: 'metals', label: '黄金与白银' },
     ] },
-    { id: 'candidates', label: '候选研究', icon: 'Sparkles' },
+    { id: 'candidates', label: '候选研究', icon: 'ListFilter' },
     { id: 'ideas', label: '想法池', icon: 'NotebookPen' },
     { id: 'reports', label: '研究档案', icon: 'FileText', tabs: [
       { id: 'reports', label: '研究报告' }, { id: 'journals', label: '研究日志' }, { id: 'review', label: '周度复盘' },

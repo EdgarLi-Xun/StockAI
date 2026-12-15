@@ -42,7 +42,45 @@ def keep_source_process(no_forward=False):
     return 'pydevd' in sys.modules or 'debugpy' in sys.modules
 
 
+def run_desktop_cli(argv):
+    """Expose offline backup/restore/maintenance CLI inside the installed desktop binary."""
+    from desktop.host import configure_home,local_config,workspace_path
+    from backend.cloud.cli import main as cloud_cli
+    data_dir=None;rest=[];i=0
+    while i<len(argv):
+        if argv[i]=='--data-dir' and i+1<len(argv):
+            data_dir=argv[i+1];i+=2;continue
+        if argv[i].startswith('--data-dir='):
+            data_dir=argv[i].split('=',1)[1];i+=1;continue
+        rest.append(argv[i]);i+=1
+    home=workspace_path(data_dir);home.mkdir(parents=True,exist_ok=True);configure_home(home)
+    cfg=local_config(home,8765,False)
+    updates={
+        'STOCKAI_CLOUD_DATA_DIR':str(cfg.data),
+        'STOCKAI_ERASURE_DIR':str(cfg.erasures),
+        'STOCKAI_MASTER_KEY_FILE':str(cfg.key_file),
+        'STOCKAI_PUBLIC_URL':cfg.public_url,
+        'STOCKAI_CLOUD_DEV':'1',
+        'STOCKAI_AGE_BIN':cfg.age_bin,
+        'STOCKAI_BACKUP_RECIPIENT':cfg.age_recipient,
+    }
+    previous={k:os.environ.get(k) for k in updates}
+    os.environ.update(updates)
+    try:
+        identity=home/'secrets/backup-identity.txt'
+        if rest and rest[0]=='restore' and '--identity' not in rest and not any(x.startswith('--identity=') for x in rest) and identity.is_file():
+            rest=[*rest,'--identity',str(identity)]
+        cloud_cli(rest)
+    finally:
+        for k,v in previous.items():
+            if v is None:os.environ.pop(k,None)
+            else:os.environ[k]=v
+
+
 def main():
+    if len(sys.argv)>1 and sys.argv[1]=='--cli':
+        worker_stdio()
+        run_desktop_cli(sys.argv[2:]);return
     if len(sys.argv)>2 and sys.argv[1]=='--upgrade-probe':
         worker_stdio()
         from backend.upgrades.probe import main as probe
@@ -59,6 +97,7 @@ def main():
         sys.argv=[module,*sys.argv[3:]];runpy.run_module(module,run_name='__main__');return
     parser=argparse.ArgumentParser(description='StockAI 桌面与本机 Web 工作台')
     parser.add_argument('--web',action='store_true',help='打开浏览器，后台驻留系统托盘')
+    parser.add_argument('--tray',action='store_true',help='仅启动本机服务并驻留系统托盘（适合登录自启）')
     parser.add_argument('--data-dir',help='指定独立的工作区目录')
     parser.add_argument('--local',action='store_true',help='使用本机独立模式')
     parser.add_argument('--remote-url',help='仅连接指定 HTTPS 远程 Web，不启动本机后台')
@@ -183,8 +222,18 @@ def launch(home,args):
         if QSystemTrayIcon.isSystemTrayAvailable():window.hide();event.ignore()
         else:quit_all();event.accept()
     window.closeEvent=close_event
-    for title,callback in [('打开桌面',show),('打开 Web 版',browser),('连接远程 Web…',remote_mode),('打开数据目录',data_folder),('退出 StockAI（停止本机服务）',quit_all)]:
+    for title,callback in [('打开桌面',show),('打开 Web 版',browser),('连接远程 Web…',remote_mode),('打开数据目录',data_folder)]:
         action=QAction(title,menu);action.triggered.connect(callback);menu.addAction(action)
+    if os.name=='nt':
+        from desktop import startup as desktop_startup
+        autostart_action=QAction('开机登录时在托盘启动',menu);autostart_action.setCheckable(True);autostart_action.setChecked(desktop_startup.is_enabled())
+        def toggle_autostart(checked):
+            try:desktop_startup.set_enabled(bool(checked))
+            except Exception as exc:
+                autostart_action.setChecked(desktop_startup.is_enabled())
+                QMessageBox.warning(window,'无法更改登录自启',str(exc))
+        autostart_action.triggered.connect(toggle_autostart);menu.addAction(autostart_action)
+    quit_action=QAction('退出 StockAI（停止本机服务）',menu);quit_action.triggered.connect(quit_all);menu.addAction(quit_action)
     native_menu=window.menuBar().addMenu('StockAI')
     for action in menu.actions():native_menu.addAction(action)
     tray.activated.connect(lambda reason:show() if reason in (QSystemTrayIcon.ActivationReason.DoubleClick,QSystemTrayIcon.ActivationReason.Trigger) else None)
@@ -207,7 +256,10 @@ def launch(home,args):
             path=Path(name);item.setDownloadDirectory(str(path.parent));item.setDownloadFileName(path.name);item.accept()
         else:item.cancel()
     profile.downloadRequested.connect(download)
-    window.statusBar().showMessage('正在启动本机研究空间…');window.show();app.processEvents()
+    start_hidden=bool((args.tray or args.web) and not args.smoke_test and QSystemTrayIcon.isSystemTrayAvailable())
+    window.statusBar().showMessage('正在启动本机研究空间…')
+    if not start_hidden:
+        window.show();app.processEvents()
     host.start();host.wait(process_events=app.processEvents)
     from backend.upgrades.cli import manager as upgrade_manager
     upgrade_manager_instance=upgrade_manager('desktop',str(home))
@@ -230,6 +282,7 @@ def launch(home,args):
         QTimer.singleShot(2500,quit_all)
     view.loadFinished.connect(loaded);view.setUrl(QUrl(host.url))
     if args.web:browser();window.hide()
+    elif start_hidden:window.hide()
     if args.smoke_test:QTimer.singleShot(45000,quit_all)
     try:app.exec()
     finally:

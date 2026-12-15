@@ -18,15 +18,17 @@ defineProps<{ review: any }>()
       </div>
       <h3>留下的想法</h3>
       <p v-if="!review.survivors.length">这次没有留下的想法。</p>
-      <article v-for="card in review.survivors" :key="card.idea_id" class="report-candidate">
-        <h3>{{ card.sentence }}</h3>
-        <p>过了 {{ card.gates_passed }} 关。留下的原因：{{ card.reason }}</p>
-        <p>最大风险：{{ card.max_risk }}</p>
-        <p>失效条件：{{ card.invalidation }}</p>
-        <p v-for="(source, index) in card.sources" :key="index">来源：{{ source.source }} · {{ source.fetched_at }}</p>
+      <article v-for="card in review.survivors" :key="card.idea_id" class="report-candidate idea-survivor">
+        <div class="idea-survivor-head"><h3>{{ card.sentence }}</h3><span class="tag green">通过 {{ card.gates_passed }} 关</span></div>
+        <p><strong>留下的原因：</strong>{{ card.reason }}</p>
+        <p><strong>最大风险：</strong>{{ card.max_risk }}</p>
+        <p><strong>失效条件：</strong>{{ card.invalidation }}</p>
+        <p v-for="(source, index) in card.sources" :key="index" class="idea-survivor-source">来源：{{ source.source }} · {{ source.fetched_at }}</p>
       </article>
       <h3>其余死因</h3>
-      <p v-for="item in review.deaths" :key="item.idea_id">{{ item.sentence }}：{{ item.reason }}</p>
+      <div v-if="review.deaths?.length" class="idea-review-deaths">
+        <p v-for="item in review.deaths" :key="item.idea_id"><strong>{{ item.sentence }}</strong><span>{{ item.reason }}</span></p>
+      </div>
     </template>
     <h3>今日对照</h3>
     <p v-if="review.comparison.status !== '已对照'">{{ review.comparison.detail }}</p>
@@ -35,8 +37,10 @@ defineProps<{ review: any }>()
       <p>利好：{{ review.comparison.helps.join('；') }}</p>
       <p>不利：{{ review.comparison.hurts.join('；') }}</p>
     </template>
-    <h3>今天最不该做的事</h3>
-    <p>{{ review.avoid }}</p>
+    <div class="idea-review-avoid">
+      <h3>今天最不该做的事</h3>
+      <p>{{ review.avoid }}</p>
+    </div>
     <template v-if="review.weekly">
       <h3>本周死因</h3>
       <p>{{ review.weekly.most }}</p>

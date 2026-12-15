@@ -432,3 +432,55 @@ def test_automatic_report_does_not_replay_a_model_call_after_publication_error(c
     assert jobs.run(store, keys, job, lambda *_args: (GOOD, {"total_tokens": 10}, "one-call"))["error_code"] == "REPORT_GENERATION_FAILED"
     assert jobs.claim(store, "no-replay") is None
     assert [r["phase"] for r in store.query("SELECT phase FROM model_calls WHERE job_id=?", (job["id"],))] == ["received"]
+
+
+def test_report_email_stays_in_app_until_opted_in_verified_and_configured(cloud):
+    store, keys, _, _, _, uid = cloud
+    store.cfg = replace(store.cfg, smtp_host="loopback-fixture", smtp_from="stockai@example.test")
+    result = run_job(cloud, ai=False)
+    assert result["report_id"]
+    assert store.query("SELECT message FROM personal_notifications WHERE user_id=?", (uid,))
+    assert not store.query("SELECT id FROM mail_outbox")
+    save_preferences(store, uid, Preferences(report_email_enabled=True).model_dump())
+    store.cfg = replace(store.cfg, smtp_host="", smtp_from="")
+    second = run_job(cloud, kind="supplement", parent_id=result["report_id"], ai=False)
+    assert second["version"] == 2 and not store.query("SELECT id FROM mail_outbox")
+    store.cfg = replace(store.cfg, smtp_host="loopback-fixture", smtp_from="stockai@example.test")
+    archived = workspace.owned(store, "personal_reports", uid, result["report_id"])
+    Path(store.cfg.data / archived["markdown_path"]).unlink()
+    with store.tx(immediate=True) as conn:
+        mail.queue_report(store, keys, conn, uid, result["report_id"], stamp())
+    sent = []
+    assert mail.send_one(store, keys, sent.append) and not sent
+    assert store.one("SELECT state FROM mail_outbox WHERE id=?", ("report:" + result["report_id"],))["state"] == "cancelled"
+    store.execute("UPDATE users SET verified_at=NULL WHERE id=?", (uid,))
+    with store.tx(immediate=True) as conn:
+        mail.queue_report(store, keys, conn, uid, second["report_id"], stamp())
+    assert not store.one("SELECT id FROM mail_outbox WHERE id=?", ("report:" + second["report_id"],))
+
+
+def test_report_email_sends_archived_markdown_once(cloud):
+    store, keys, _, _, _, uid = cloud
+    store.cfg = replace(store.cfg, smtp_host="loopback-fixture", smtp_from="stockai@example.test")
+    save_preferences(store, uid, Preferences(report_email_enabled=True).model_dump())
+    result = run_job(cloud, ai=False)
+    archived = workspace.owned(store, "personal_reports", uid, result["report_id"])
+    body = Path(store.cfg.data / archived["markdown_path"]).read_text(encoding="utf-8")
+    assert store.one("SELECT state,purpose FROM mail_outbox WHERE id=?", ("report:" + result["report_id"],)) == {
+        "state": "queued", "purpose": "report"}
+    with store.tx(immediate=True) as conn:
+        mail.queue_report(store, keys, conn, uid, result["report_id"], stamp())
+    assert len(store.query("SELECT id FROM mail_outbox")) == 1
+    sent = []
+    assert mail.send_one(store, keys, sent.append)
+    assert not mail.send_one(store, keys, sent.append)
+    assert len(sent) == 1 and sent[0]["To"] == "user@example.test"
+    assert sent[0]["Subject"] == f"StockAI 标准版早报 {archived['report_date']}"
+    assert sent[0].get_content().strip() == body.strip()
+    listed = next(row for row in jobs.list_jobs(store, uid)["jobs"] if row["result"]["report_id"] == result["report_id"])
+    assert listed["report_mail_state"] == "sent" and listed["failure_mail_state"] is None
+    second = run_job(cloud, kind="supplement", parent_id=result["report_id"], ai=False)
+    assert store.one("SELECT state FROM mail_outbox WHERE id=?", ("report:" + second["report_id"],))["state"] == "queued"
+    save_preferences(store, uid, Preferences().model_dump())
+    assert mail.send_one(store, keys, sent.append) and len(sent) == 1
+    assert store.one("SELECT state FROM mail_outbox WHERE id=?", ("report:" + second["report_id"],))["state"] == "cancelled"
