@@ -19,7 +19,7 @@ const pending = computed(() => !!client.value?.pending)
 const dirty = computed(() => !!client.value?.dirty)
 const messageVersion = computed(() => client.value?.messageVersion || '')
 const status = computed(() => pending.value ? '正在生成' : unread.value ? '有新回复' : 'AI 助手')
-let observer: MutationObserver|undefined, previousPage = 'dashboard'
+let observer: MutationObserver|undefined, dialogFrame = 0, previousPage = 'dashboard'
 
 async function open(focus=true) {
   requestFocus.value = focus
@@ -42,7 +42,11 @@ function escape(event:KeyboardEvent) {
 }
 // 业务弹窗优先，助手只暂时隐藏；草稿、会话和后台任务仍保留。
 function checkDialogs() {
-  blocked.value = Array.from(document.querySelectorAll<HTMLElement>('.modal-scrim')).some(el => el.getClientRects().length > 0)
+  blocked.value = document.querySelector('.modal-scrim') !== null
+}
+function scheduleDialogCheck() {
+  if (dialogFrame) return
+  dialogFrame = requestAnimationFrame(() => { dialogFrame = 0; checkDialogs() })
 }
 function updateViewport(){const v=window.visualViewport;shortViewport.value=(v?.height||window.innerHeight)<650;if(v)viewportStyle.value={'--assistant-viewport-height':v.height+'px','--assistant-keyboard-inset':Math.max(0,window.innerHeight-v.height-v.offsetTop)+'px'}}
 watch(messageVersion, (value, old) => { if (value && old && value !== old && !visible.value && !pending.value) unread.value = true })
@@ -58,11 +62,11 @@ watch(() => props.fullPage, async () => {
 onMounted(() => {
   dockMedia.addEventListener('change',dockingChanged)
   window.addEventListener('keydown', escape)
-  observer = new MutationObserver(checkDialogs)
+  observer = new MutationObserver(scheduleDialogCheck)
   observer.observe(document.body, { childList:true, subtree:true })
   checkDialogs();updateViewport();window.visualViewport?.addEventListener('resize',updateViewport);window.visualViewport?.addEventListener('scroll',updateViewport)
 })
-onBeforeUnmount(() => { emit('docked',false);dockMedia.removeEventListener('change',dockingChanged);observer?.disconnect(); window.removeEventListener('keydown', escape);window.visualViewport?.removeEventListener('resize',updateViewport);window.visualViewport?.removeEventListener('scroll',updateViewport) })
+onBeforeUnmount(() => { emit('docked',false);dockMedia.removeEventListener('change',dockingChanged);observer?.disconnect(); if(dialogFrame)cancelAnimationFrame(dialogFrame); window.removeEventListener('keydown', escape);window.visualViewport?.removeEventListener('resize',updateViewport);window.visualViewport?.removeEventListener('scroll',updateViewport) })
 defineExpose({ open, dirty })
 </script>
 

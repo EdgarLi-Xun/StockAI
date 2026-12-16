@@ -20,16 +20,47 @@ from .preferences import get_preferences
 from .store import json_text,stamp
 
 
-# 读取共享证券并解析产品规则、核验证据等 JSON 字段。
-def instrument(store,ident):
-    row=store.one("SELECT * FROM instruments WHERE id=?",(ident,))
-    if not row:
-        raise AuthError("NOT_FOUND","证券不存在",404)
+def _parse_instrument(row):
     row["rules"]=json.loads(row.pop("rules_json"));row["evidence"]=json.loads(row.pop("evidence_json"))
     trading_status.apply_status_view(row, now())
     for k in ("group_name","pinned","watched"):
         row.pop(k,None)
     return row
+
+
+# 读取共享证券并解析产品规则、核验证据等 JSON 字段。
+def instrument(store,ident):
+    row=store.one("SELECT * FROM instruments WHERE id=?",(ident,))
+    if not row:
+        raise AuthError("NOT_FOUND","证券不存在",404)
+    return _parse_instrument(row)
+
+
+def _instruments(store,ids):
+    if not ids:return {}
+    slots=",".join("?"*len(ids))
+    found={row["id"]:_parse_instrument(row) for row in store.query(f"SELECT * FROM instruments WHERE id IN ({slots})",tuple(ids))}
+    if len(found)!=len(set(ids)):raise AuthError("NOT_FOUND","证券不存在",404)
+    return found
+
+
+# 一次取回多只证券各自最近的日 K，避免列表为每只证券单独查询。
+def _recent_bars(store,ids,limit=2):
+    if not ids:return {}
+    slots=",".join("?"*len(ids))
+    rows=store.query(f"SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY instrument_id ORDER BY ts DESC) rn FROM bars WHERE timeframe='1d' AND instrument_id IN ({slots})) WHERE rn<=? ORDER BY instrument_id, ts",(*ids,limit))
+    grouped={}
+    for row in rows:
+        row.pop("rn",None)
+        row["metadata"]=json.loads(row.pop("metadata_json"))
+        grouped.setdefault(row["instrument_id"],[]).append(row)
+    return grouped
+
+
+def _observations(store,ids):
+    if not ids:return {}
+    slots=",".join("?"*len(ids))
+    return {row["instrument_id"]:json.loads(row["payload_json"]) for row in store.query(f"SELECT instrument_id, payload_json FROM market_quotes WHERE instrument_id IN ({slots})",tuple(ids))}
 
 
 # 读取指定证券的有效行情，按时间升序返回并解析元数据。
@@ -179,15 +210,12 @@ def verify(store,ident,payload):
     return instrument(store,ident)
 
 
-# 组合共享行情、技术指标、规则和本人研究相关信息。
-def detail(store,uid,ident,timeframe="1d",prefs=None):
-    prefs=prefs or get_preferences(store,uid);item=instrument(store,ident)
-    bars=bars_for(store,ident,timeframe);last=bars[-1] if bars else None
-    observed=store.one("SELECT payload_json FROM market_quotes WHERE instrument_id=?",(ident,))
-    observation=json.loads(observed["payload_json"]) if observed else None
+# 用最近两根日 K 和观察报价填列表所需的价格、涨跌、预算与核验。不附带 K 线或指标序列。
+def _fill_quote(item,bars,observation,prefs,calendar_ctx):
+    last=bars[-1] if bars else None
     ordinary=item["market"] in {"SH","SZ"} and item["asset_class"] in {"stock","etf"}
-    item.update(bars=bars,indicators=analytics.indicators(bars),quote=last,observation=observation,observation_only=not ordinary,change_pct=(last["close"]/bars[-2]["close"]-1)*100 if len(bars)>1 else None)
-    item["exclusion_reasons"]=risk_reasons(item,prefs)+fresh_reasons(last,calendar(store)) if ordinary else ["仅供独立观察，不参与普通模拟候选"]
+    item.update(quote=last,observation=observation,observation_only=not ordinary,change_pct=(last["close"]/bars[-2]["close"]-1)*100 if len(bars)>1 else None)
+    item["exclusion_reasons"]=risk_reasons(item,prefs)+fresh_reasons(last,calendar_ctx) if ordinary else ["仅供独立观察，不参与普通模拟候选"]
     item["budget"]=None
     if last and ordinary:
         # 单只报价对不齐最小变动价位时留空预算，避免整份自选列表失败。
@@ -205,6 +233,18 @@ def detail(store,uid,ident,timeframe="1d",prefs=None):
             "unit":observation.get("unit"),"currency":observation.get("currency"),
             "kind":observation.get("kind"),"timestamp_basis":observation.get("timestamp_basis",observation.get("timezone","")),
         }
+    return item
+
+
+# 组合共享行情、技术指标、规则和本人研究相关信息。limit 只收窄本次读取，缺省仍返回完整序列。
+def detail(store,uid,ident,timeframe="1d",prefs=None,limit=None):
+    prefs=prefs or get_preferences(store,uid);item=instrument(store,ident)
+    bars=bars_for(store,ident,timeframe,limit=2000 if limit is None else limit)
+    observed=store.one("SELECT payload_json FROM market_quotes WHERE instrument_id=?",(ident,))
+    observation=json.loads(observed["payload_json"]) if observed else None
+    _fill_quote(item,bars,observation,prefs,calendar(store))
+    item["bars"]=bars
+    item["indicators"]=analytics.indicators(bars)
     return item
 
 
@@ -330,18 +370,34 @@ def recorded_holdings(store,uid,limit=40):
     return facts
 
 
-# 将本人自选与共享报价、预算及风险状态组合为列表视图。
+# 将本人自选与共享报价、预算及风险状态组合为列表视图。只读最近两根日 K。
 def watch_rows(store,uid):
-    prefs=get_preferences(store,uid);out=[]
-    for r in store.query("SELECT * FROM user_watchlist WHERE user_id=? ORDER BY pinned DESC,group_name,instrument_id",(uid,)):
-        item=detail(store,uid,r["instrument_id"],prefs=prefs)
-        bars=item.pop("bars")
-        position=holding_view(r["cost_price"],r["quantity"],bars)
+    prefs=get_preferences(store,uid);ctx=calendar(store);out=[]
+    membership=store.query("SELECT * FROM user_watchlist WHERE user_id=? ORDER BY pinned DESC,group_name,instrument_id",(uid,))
+    ids=[r["instrument_id"] for r in membership]
+    items=_instruments(store,ids);bars=_recent_bars(store,ids,2);observed=_observations(store,ids)
+    for r in membership:
+        series=bars.get(r["instrument_id"],[])
+        item=items[r["instrument_id"]]
+        _fill_quote(item,series,observed.get(r["instrument_id"]),prefs,ctx)
+        position=holding_view(r["cost_price"],r["quantity"],series)
         quote=item.get("quote") or {}
         if quote.get("kind")=="spot":
             position=_mark_latest(position, quote.get("close"), quote.get("prev_close"))
         out.append({**item,"group_name":r["group_name"],"pinned":bool(r["pinned"]),"position":position})
     out.sort(key=watch_priority)
+    return out
+
+
+# 总览指数只保留名称和最近报价。完整 K 线在打开行情图时另行读取。
+def index_quotes(store):
+    ctx=calendar(store)
+    ids=[row["id"] for row in store.query("SELECT id FROM instruments WHERE asset_class='index' ORDER BY id")]
+    items=_instruments(store,ids);bars=_recent_bars(store,ids,2);observed=_observations(store,ids);out=[]
+    for ident in ids:
+        item=items[ident]
+        _fill_quote(item,bars.get(ident,[]),observed.get(ident),None,ctx)
+        out.append({"id":item["id"],"name":item["name"],"symbol":item["symbol"],"market":item["market"],"quote":item.get("quote"),"change_pct":item.get("change_pct")})
     return out
 
 

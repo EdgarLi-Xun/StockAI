@@ -28,15 +28,45 @@ def owned(store,table,uid,ident):
     return row
 
 
-# 列出本人报告的索引、版本、摘要和生成状态。
+def _report_summary(row):
+    if row.get("summary") is None:row["summary"]="研究归档"
+    if row.get("ai_status") is None:row["ai_status"]="fallback"
+    row["candidate_count"]=int(row.get("candidate_count") or 0)
+    return row
+
+
+# 总览只读最近几份报告的摘要。候选取最新一份，不把整份归档读进内存。
+def dashboard_reports(store,uid,limit=5):
+    rows=store.query("""SELECT id,series_id,version,parent_id,mode,report_date,generated_at,
+        json_extract(payload_json,'$.summary') summary,json_extract(payload_json,'$.ai_status') ai_status,
+        json_extract(payload_json,'$.ai_error') ai_error,COALESCE(json_array_length(payload_json,'$.candidates'),0) candidate_count
+        FROM personal_reports WHERE user_id=? ORDER BY generated_at DESC LIMIT ?""",(uid,limit))
+    reports=[_report_summary(row) for row in rows]
+    candidates=[]
+    if reports:
+        raw=store.one("SELECT json_extract(payload_json,'$.candidates') candidates FROM personal_reports WHERE id=? AND user_id=?",(reports[0]["id"],uid))
+        parsed=json.loads(raw["candidates"]) if raw and raw["candidates"] else []
+        candidates=parsed if isinstance(parsed,list) else []
+    return reports,candidates
+
+
+# 列出本人报告的索引、版本、摘要和生成状态。无关键词时只抽取摘要字段。
 def report_list(store,uid,mode="",q=""):
+    if not q:
+        sql="""SELECT id,series_id,version,parent_id,mode,report_date,generated_at,
+            json_extract(payload_json,'$.summary') summary,json_extract(payload_json,'$.ai_status') ai_status,
+            json_extract(payload_json,'$.ai_error') ai_error,COALESCE(json_array_length(payload_json,'$.candidates'),0) candidate_count
+            FROM personal_reports WHERE user_id=?"""
+        args=[uid]
+        if mode:sql+=" AND mode=?";args.append(mode)
+        return [_report_summary(row) for row in store.query(sql+" ORDER BY generated_at DESC",tuple(args))]
     rows=store.query("SELECT id,series_id,version,parent_id,mode,report_date,generated_at,payload_json FROM personal_reports WHERE user_id=? ORDER BY generated_at DESC",(uid,))
     out=[]
     for row in rows:
         payload=json.loads(row.pop("payload_json"))
-        if (mode and row["mode"]!=mode) or (q and q.casefold() not in json_text(payload).casefold()):
+        if (mode and row["mode"]!=mode) or q.casefold() not in json_text(payload).casefold():
             continue
-        out.append({**row,"summary":payload.get("summary","研究归档"),"ai_status":payload.get("ai_status","fallback"),"ai_error":payload.get("ai_error"),"candidate_count":len(payload.get("candidates",[]))})
+        out.append({**row,"summary":payload.get("summary","研究归档"),"ai_status":payload.get("ai_status","fallback"),"ai_error":payload.get("ai_error"),"candidate_count":len(payload.get("candidates") or [])})
     return out
 
 

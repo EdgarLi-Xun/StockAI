@@ -1022,6 +1022,61 @@ def test_watchlist_shows_spot_newer_than_daily_close(cloud):
     assert again["quote"]["close"]==10 and again["quote"].get("kind")!="spot"
 
 
+# 自选列表和总览指数不携带 K 线或指标序列；详情仍可按根数收窄。
+def test_list_quotes_omit_series_and_detail_respects_limit(cloud):
+    from test_assistant_lookup import daily_bar, listed_stock
+    from backend.cloud import market
+    from backend.instruments import Rules
+    store,*_,uid=cloud
+    ident=listed_stock(store)
+    for offset,close in enumerate((10,11,12,13,14),start=1):
+        daily_bar(store,ident,f'2026-11-0{offset}T15:00:00+08:00',close)
+    store.execute('INSERT INTO user_watchlist(user_id,instrument_id,group_name,pinned,created_at) VALUES(?,?,?,?,?)',(uid,ident,'原有自选',0,stamp()))
+    row=market.watch_rows(store,uid)[0]
+    assert 'bars' not in row and 'indicators' not in row
+    assert row['quote']['close']==14 and row['change_pct']==pytest.approx((14/13-1)*100)
+    assert len(market.detail(store,uid,ident)['bars'])==5
+    assert [bar['close'] for bar in market.detail(store,uid,ident,limit=2)['bars']]==[13,14]
+    store.execute("INSERT INTO instruments(id,symbol,market,name,asset_class,group_name,watched,rules_json) VALUES(?,?,?,?,?,'',0,?)",('SH:999001','999001','SH','测试指数','index',Rules().model_dump_json()))
+    for offset,close in enumerate((3000,3100,3200),start=1):
+        daily_bar(store,'SH:999001',f'2026-11-0{offset}T15:00:00+08:00',close)
+    quote=next(item for item in market.index_quotes(store) if item['id']=='SH:999001')
+    assert set(quote)=={'id','name','symbol','market','quote','change_pct'}
+    assert quote['quote']['close']==3200 and quote['change_pct']==pytest.approx((3200/3100-1)*100)
+    with TestClient(create_app(store.cfg)) as client:
+        login(client)
+        dashboard=client.get('/api/me/dashboard').json()
+        listed=next(item for item in dashboard['watchlist'] if item['id']==ident)
+        index=next(item for item in dashboard['indices'] if item['id']=='SH:999001')
+        assert 'bars' not in listed and 'indicators' not in listed and 'bars' not in index
+        assert client.get('/api/me/instruments/'+ident+'?limit=120').status_code==200
+        assert len(client.get('/api/me/instruments/'+ident+'?limit=2').json()['bars'])==2
+        assert client.get('/api/me/instruments/'+ident+'?limit=0').status_code==400
+        assert client.get('/api/me/instruments/'+ident+'?limit=2001').status_code==400
+
+
+# 总览只取最近报告摘要和最近任务状态，不展开全部归档或任务日志。
+def test_dashboard_uses_recent_reports_and_jobs(cloud):
+    store,*_,uid=cloud
+    for index in range(6):
+        series,ident=f'series-{index}',f'report-{index}'
+        day=f'2026-11-{index+1:02d}'
+        payload={"summary":f"摘要{index}","candidates":[{"instrument_id":"SH:600519","name":"贵州茅台"}] if index==5 else []}
+        store.execute("INSERT INTO report_series VALUES(?,?,?,?)",(series,uid,'standard',day))
+        store.execute("INSERT INTO personal_reports VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",(ident,uid,series,1,None,None,'standard',day,day+'T08:00:00+08:00',json_text(payload),'r.md','r.html'))
+    for index in range(8):
+        store.execute("INSERT INTO personal_jobs(id,user_id,logical_key,kind,target_date,status,snapshot_json,created_at) VALUES(?,?,?,?,?,?,?,?)",
+                      (f'job-{index}',uid,f'key-{index}','standard','2026-11-01','failed' if index==7 else 'success','{}',f'2026-11-{index+10:02d}T08:00:00+08:00'))
+    with TestClient(create_app(store.cfg)) as client:
+        login(client)
+        body=client.get('/api/me/dashboard').json()
+        assert [item['summary'] for item in body['reports']]==['摘要5','摘要4','摘要3','摘要2','摘要1']
+        assert body['candidates']==[{"instrument_id":"SH:600519","name":"贵州茅台"}]
+        assert body['stats']['candidate_count']==1
+        assert [item['id'] for item in body['jobs']]==[f'job-{index}' for index in range(7,1,-1)]
+        assert body['jobs'][0]['status']=='failed' and 'result' not in body['jobs'][0]
+
+
 def test_sync_spots_saves_latest_price_without_touching_bars(monkeypatch):
     from backend import collectors, db
     db.execute("UPDATE instruments SET watched=0")

@@ -384,6 +384,13 @@ def retry(store,uid,ident):
         return enqueue(store,uid,row['kind'],profile_id=profile_id,ai=snapshot.get('ai',True),retry_of=ident)
 
 
+# 总览只看最近几条任务状态，不附带日志、用量和重试判断。
+def recent_jobs(store,uid,limit=6):
+    rows=store.query("SELECT id,kind,status,created_at,error_code FROM personal_jobs WHERE user_id=? ORDER BY created_at DESC,target_date DESC LIMIT ?",(uid,limit))
+    for row in rows:row["error"]=JOB_MESSAGES.get(row["error_code"],row["error_code"])
+    return rows
+
+
 # 只返回本人的任务和日志，将内部错误码转换为展示消息。
 def list_jobs(store,uid):
     rows=store.query("""SELECT j.id,j.logical_key,j.kind,j.target_date,j.status,j.automatic,j.created_at,j.started_at,

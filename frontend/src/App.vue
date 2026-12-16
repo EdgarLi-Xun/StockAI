@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 共享研究界面：连接本地或个人公网 API，展示自选、报告、模拟交易和回测。
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue'
 import { Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, Bell, BookOpen, CalendarDays, ChartCandlestick, ChartNoAxesCombined, Check, ChevronDown, ChevronLeft, ChevronRight, CircleHelp, Clock3, Database, FileText, FlaskConical, Globe2, LayoutDashboard, ListFilter, LoaderCircle, LockKeyhole, Menu, MoreHorizontal, NotebookPen, Plus, RefreshCw, Search, Settings2, ShieldCheck, Star, Trash2, Wallet, X, Zap } from 'lucide-vue-next'
 import { api, post, download, setToken } from './api'
 import { preferHoldings } from './workspaceFormat'
@@ -82,7 +82,7 @@ async function guard(){return !modal.value||await confirmForUser('当前有未�
 defineExpose({guard,searchSecurities,get dirty(){return !!modal.value}})
 // 回测参数包含明确虚拟本金及严格证据模式，不推断用户真实资产。
 const testParams = ref<any>({ instrument_id: 'SH:603126', initial_cash: 10000, fast: 5, slow: 20, train_ratio: 0.7, stop_loss_pct: 0.05, strict: true, start_date: '', end_date: '' })
-let timer: ReturnType<typeof setInterval>, toastTimer: ReturnType<typeof setTimeout>, minuteSyncing = false, notificationsReady = false
+let timer: ReturnType<typeof setInterval> | undefined, toastTimer: ReturnType<typeof setTimeout>, minuteSyncing = false, notificationsReady = false, workspaceActive = true, resumePoll = false
 const seenNotice = new Set<string>()
 // 根据运行模式与会话角色控制个人数据编辑入口。
 const canEdit = computed(() => props.publicMode || role.value === 'admin')
@@ -290,7 +290,9 @@ async function loadIndex() {
   if (indexData.value?.instrument?.id !== id) indexData.value = null
   error.value = ''
   try {
-    const next = await api('/instruments/' + encodeURIComponent(id))
+    // 总览最多画 90 根，多取 30 根给最新价拼接。行情页仍取完整序列。
+    const query = originPage === 'dashboard' ? '?limit=120' : ''
+    const next = await api('/instruments/' + encodeURIComponent(id) + query)
     if (current()) indexData.value = next
   } catch (e: any) {
     // 过期请求的错误也不覆盖当前页面的提示。
@@ -302,9 +304,12 @@ async function initialize() {
   try {
     if (props.publicMode) {
       role.value = props.publicUser?.role || 'user'; requiresLogin.value = false
-      await refreshBase(); model.value = await api('/model/health'); config.value = (await api('/settings')).settings
+      const result = await Promise.allSettled([refreshBase(), api('/model/health'), api('/settings')])
+      if (result[0].status === 'rejected') throw result[0].reason
+      if (result[1].status === 'fulfilled') model.value = result[1].value
+      if (result[2].status === 'fulfilled') config.value = result[2].value.settings
       if (page.value === 'settings') page.value = 'dashboard'
-      ready.value = true; await loadPage(); await openRouteContext(); return
+      ready.value = true; loading.value = false; await loadPage(); await openRouteContext(); return
     }
     const s = await api('/session')
     if (s.requires_login && !sessionStorage.getItem('stockai-token')) { requiresLogin.value = true; return }
@@ -315,6 +320,7 @@ async function initialize() {
     if (result[1].status === 'fulfilled') model.value = result[1].value
     if (result[2].status === 'fulfilled') { config.value = result[2].value.settings; runtime.value = result[2].value }
     ready.value = true
+    loading.value = false
     await loadPage()
   } catch (e: any) { error.value = e.message } finally { loading.value = false }
 }
@@ -536,12 +542,17 @@ async function pollLive() {
   } catch { /* 自动刷新失败时保留最近成功的视图。 */ }
 }
 function onPageVisible() { if (!document.hidden) void pollLive() }
+function startPolling() { if (!workspaceActive || timer) return; timer = setInterval(() => { void pollLive() }, 15000) }
+function stopPolling() { clearInterval(timer); timer = undefined }
 // 挂载后引导会话并定期刷新。页面在后台时不轮询，回到前台立即补一次。
-onMounted(async () => { if (!nav.some(n => n.id === page.value)) page.value = 'dashboard'; await initialize(); timer = setInterval(() => { void pollLive() }, 15000); window.addEventListener('visibilitychange', onPageVisible) })
+onMounted(async () => { if (!nav.some(n => n.id === page.value)) page.value = 'dashboard'; await initialize(); if (workspaceActive) startPolling(); window.addEventListener('visibilitychange', onPageVisible) })
+// 离开研究页时保留已加载的界面，但停止后台刷新。
+onDeactivated(() => { workspaceActive = false; resumePoll = true; stopPolling() })
+onActivated(() => { workspaceActive = true; if (!ready.value) return; startPolling(); if (resumePoll) { resumePoll = false; void pollLive() } })
 // 监听浏览器历史导航，使页面选择与地址哈希保持一致。
 onMounted(() => window.addEventListener('hashchange', syncHash))
 // 卸载时清理计时器和事件监听，并完成未结束的确认流程。
-onBeforeUnmount(() => { clearInterval(timer); clearTimeout(toastTimer); window.removeEventListener('hashchange', syncHash); window.removeEventListener('visibilitychange', onPageVisible); settleConfirm(false); ++detailRead; ++indexRead; ++reportArchiveRead; ++backtestRun; backtestPending.value = null; closeReport(); emit('security-context',null) })
+onBeforeUnmount(() => { stopPolling(); clearTimeout(toastTimer); window.removeEventListener('hashchange', syncHash); window.removeEventListener('visibilitychange', onPageVisible); settleConfirm(false); ++detailRead; ++indexRead; ++reportArchiveRead; ++backtestRun; backtestPending.value = null; closeReport(); emit('security-context',null) })
 </script>
 
 <template>

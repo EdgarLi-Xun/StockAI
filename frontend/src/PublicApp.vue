@@ -285,7 +285,7 @@ onBeforeUnmount(() => { window.removeEventListener('hashchange', hashChanged); w
     <div class="public-main" :inert="navigationOpen">
     <WorkspaceTabs :current="route" :admin="user.role==='admin'" @navigate="go" />
     <SystemSettings ref="systemSettings" v-if="view==='system'" :key="user.id" :user="user" :desktop="desktopMode" @ready="go('dashboard')" />
-    <CoreApp ref="core" v-if="view === 'workspace'" :key="user.id" :public-mode="true" :public-user="user" @open-settings="go('preferences')" @open-workbench="openWorkbench" @security-context="currentSecurity=$event" />
+    <KeepAlive><CoreApp ref="core" v-if="view === 'workspace'" :key="user.id" :public-mode="true" :public-user="user" @open-settings="go('preferences')" @open-workbench="openWorkbench" @security-context="currentSecurity=$event" /></KeepAlive>
     <AssistantDock ref="assistantDock" :key="'assistant-'+user.id" :user="user" :full-page="view==='assistant'" :context="assistantContext" :dock="route==='watchlist'&&!!currentSecurity" :security="currentSecurity" @navigate="go" @clear-context="assistantContext=null" @docked="assistantDocked=$event" @attach-current="currentSecurity&&(assistantContext={kind:'instrument',id:currentSecurity.id})"/>
     <KeepAlive><ResearchWorkbench v-if="workbenchViews.has(view)" ref="workbench" :key="user.id" :view="view" :user="user" :context="workbenchContext" :embedded="true" @navigate="go" @clear-context="workbenchContext=null" /></KeepAlive>
     <main v-if="view!=='workspace'&&!workbenchViews.has(view) && view!=='system' && view!=='assistant'" class="personal-content">

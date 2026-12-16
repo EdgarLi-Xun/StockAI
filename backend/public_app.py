@@ -421,8 +421,9 @@ def create_app(cfg=None):
         return market.seed_preset_watch(rt(request).store,a.id)
     # 读取指定证券的共享资料及本人可访问的相关研究数据。
     @app.get("/api/me/instruments/{ident}")
-    def detail(ident:str,request:Request,timeframe:str="1d",a:Actor=Depends(user)):
-        store=rt(request).store;data=market.detail(store,a.id,ident,"1d" if timeframe=="1w" else timeframe)
+    def detail(ident:str,request:Request,timeframe:str="1d",limit:int|None=None,a:Actor=Depends(user)):
+        if limit is not None and not 1<=limit<=2000:raise ValueError("K线数量须为1至2000")
+        store=rt(request).store;data=market.detail(store,a.id,ident,"1d" if timeframe=="1w" else timeframe,limit=limit)
         bars=resample_weekly(data["bars"]) if timeframe=="1w" else data["bars"]
         return {"instrument":{k:v for k,v in data.items() if k not in {"bars","indicators","quote","observation","budget","exclusion_reasons"}},"bars":bars,"indicators":analytics.indicators(bars),"observation":data["observation"],"risk_reasons":market.risk_reasons(data,get_preferences(store,a.id)),"events":store.query("SELECT id,event_type,severity,title,source_url,verified_at FROM risk_events WHERE instrument_id=? ORDER BY verified_at DESC LIMIT 100",(ident,))}
     # 自选成员可以刷新正在查看的分钟图。日线仍由收盘同步写入，这里不接收。
@@ -456,11 +457,10 @@ def create_app(cfg=None):
     # 组合本人自选、报告、任务及模拟概况，生成个人工作台总览。
     @app.get("/api/me/dashboard")
     def dashboard(request:Request,a:Actor=Depends(user)):
-        store=rt(request).store;rows=market.watch_rows(store,a.id);reports=workspace.report_list(store,a.id)[:5]
-        latest=workspace.report_detail(store,a.id,reports[0]["id"])["payload"] if reports else None;candidates=latest["candidates"] if latest else []
-        indices=[market.detail(store,a.id,r["id"]) for r in store.query("SELECT id FROM instruments WHERE asset_class='index' ORDER BY id")]
+        store=rt(request).store;prefs=get_preferences(store,a.id);rows=market.watch_rows(store,a.id);reports,candidates=workspace.dashboard_reports(store,a.id)
+        indices=market.index_quotes(store)
         quotes=metals(request,a)
-        return {"version":PUBLIC_VERSION,"time":timestamp(),"calendar":market.calendar(store),"stats":{"watch_count":len(rows),"quote_count":sum(r["quote"] is not None for r in rows),"verified_count":sum(not market.risk_reasons(r,get_preferences(store,a.id)) for r in rows),"candidate_count":len(candidates)},"watchlist":rows,"indices":indices,"metals":quotes,"gold_silver_ratio":gold_silver_ratio(quotes,now()),"reports":reports,"candidates":candidates,"jobs":jobs.list_jobs(store,a.id)["jobs"][:6],"notifications":store.query("SELECT * FROM personal_notifications WHERE user_id=? ORDER BY id DESC LIMIT 10",(a.id,)),"settings_summary":{"budget":get_preferences(store,a.id).budget,"fee_confirmed":get_preferences(store,a.id).fees.confirmed}}
+        return {"version":PUBLIC_VERSION,"time":timestamp(),"calendar":market.calendar(store),"stats":{"watch_count":len(rows),"quote_count":sum(r["quote"] is not None for r in rows),"verified_count":sum(not market.risk_reasons(r,prefs) for r in rows),"candidate_count":len(candidates)},"watchlist":rows,"indices":indices,"metals":quotes,"gold_silver_ratio":gold_silver_ratio(quotes,now()),"reports":reports,"candidates":candidates,"jobs":jobs.recent_jobs(store,a.id),"notifications":store.query("SELECT * FROM personal_notifications WHERE user_id=? ORDER BY id DESC LIMIT 10",(a.id,)),"settings_summary":{"budget":prefs.budget,"fee_confirmed":prefs.fees.confirmed}}
 
     # 按查询条件列出本人的研究报告。
     @app.get("/api/me/reports")

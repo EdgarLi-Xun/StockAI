@@ -220,11 +220,13 @@ def import_watch(payload:dict):
 
 # 校验图表周期并返回证券规则、行情、技术指标与相关资料。
 @app.get("/api/instruments/{ident}")
-def detail(ident:str,timeframe:str="1d"):
+def detail(ident:str,timeframe:str="1d",limit:int|None=None):
     if timeframe not in {"1d","1w","15m","60m"}:
         raise ValueError("不支持的K线周期")
+    if limit is not None and not 1<=limit<=2000:
+        raise ValueError("K线数量须为1至2000")
     item=instruments.get(ident)
-    bars=collectors.bars_for(ident,"1d" if timeframe=="1w" else timeframe)
+    bars=collectors.bars_for(ident,"1d" if timeframe=="1w" else timeframe,2000 if limit is None else limit)
     if timeframe=="1w":
         bars=research.resample_weekly(bars)
     observed=db.one("SELECT payload_json FROM market_quotes WHERE instrument_id=?",(ident,))
