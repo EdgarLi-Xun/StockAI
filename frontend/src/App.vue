@@ -5,11 +5,12 @@ import { Activity, ArrowDownToLine, ArrowRight, ArrowUpRight, Bell, BookOpen, Ca
 import { api, post, download, setToken } from './api'
 import { preferHoldings } from './workspaceFormat'
 import ConfirmDialog from './components/ConfirmDialog.vue'
-import AppearanceSettings from './components/AppearanceSettings.vue'
 import ResearchOverview from './components/ResearchOverview.vue'
-import IdeaPool from './components/IdeaPool.vue'
-import IdeaReview from './components/IdeaReview.vue'
-import SecurityWorkbench from './components/SecurityWorkbench.vue'
+// 按需加载次级视图组件与图表依赖，减少工作台首屏解析耗时。
+const AppearanceSettings = defineAsyncComponent(() => import('./components/AppearanceSettings.vue'))
+const IdeaPool = defineAsyncComponent(() => import('./components/IdeaPool.vue'))
+const IdeaReview = defineAsyncComponent(() => import('./components/IdeaReview.vue'))
+const SecurityWorkbench = defineAsyncComponent(() => import('./components/SecurityWorkbench.vue'))
 const props = defineProps<{ publicMode?: boolean, publicUser?: any }>()
 const emit = defineEmits<{ 'open-settings': [], 'open-workbench': [name:string,context?:{kind:string,id:string,report_id?:string}], 'security-context': [security: {id:string,name:string}|null] }>()
 const confirmText = ref('')

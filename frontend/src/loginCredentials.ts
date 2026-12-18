@@ -6,16 +6,34 @@ type NativeLogin = {
   save: (email: string, password: string, done: (value: string) => void) => void
   clear: (done: (value: string) => void) => void
 }
+type WailsLoginBinding = {
+  ReadLogin?: () => Promise<string>
+  SaveLogin?: (email: string, password: string) => Promise<string>
+  ClearLogin?: () => Promise<string>
+}
 type LoginWindow = Window & {
   stockaiLogin?: NativeLogin
+  go?: { main?: { DesktopApp?: WailsLoginBinding } }
   qt?: { webChannelTransport?: unknown }
   PasswordCredential?: new (data: { id: string; password: string }) => Credential
 }
 const browser = window as LoginWindow
 const usernameKey = 'stockai-login-username'
 
+function wailsLoginAdapter(): NativeLogin | null {
+  const app = browser.go?.main?.DesktopApp
+  if (!app?.ReadLogin || !app?.SaveLogin || !app?.ClearLogin) return null
+  return {
+    read: done => { app.ReadLogin!().then(done).catch(() => done('{"ok":false,"error":"本机凭据读取失败"}')) },
+    save: (email, password, done) => { app.SaveLogin!(email, password).then(done).catch(() => done('{"ok":false,"error":"本机凭据保存失败"}')) },
+    clear: done => { app.ClearLogin!().then(done).catch(() => done('{"ok":false,"error":"本机凭据清除失败"}')) },
+  }
+}
+
 async function nativeLogin(): Promise<NativeLogin | null> {
   if (browser.stockaiLogin) return browser.stockaiLogin
+  const wails = wailsLoginAdapter()
+  if (wails) return wails
   if (!browser.qt?.webChannelTransport) return null
   await new Promise<void>(resolve => {
     const done = () => { clearTimeout(timer); window.removeEventListener('stockai-login-ready', done); resolve() }

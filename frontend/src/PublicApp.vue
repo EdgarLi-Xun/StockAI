@@ -2,18 +2,18 @@
 // 公网入口：管理账号会话、个人模型和偏好，并为研究界面提供已验证身份。
 import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { Activity, ArrowDownToLine, ArrowLeft, ArrowRight, ChartNoAxesCombined, Check, ChevronRight, KeyRound, LoaderCircle, LogOut, Mail, Menu, Moon, Plus, RefreshCw, Search, Settings2, ShieldCheck, Sun, Trash2, Upload, UserRound } from 'lucide-vue-next'
-import CoreApp from './App.vue'
 import WorkspaceNav from './components/WorkspaceNav.vue'
 import WorkspaceTabs from './components/WorkspaceTabs.vue'
 import { resolvedTheme, updateAppearance } from './appearance'
 import { workspaceTitle } from './workspaceNavigation'
 import ConfirmDialog from './components/ConfirmDialog.vue'
-import AppearanceSettings from './components/AppearanceSettings.vue'
-import MailSettings from './components/MailSettings.vue'
 import { api, post, download, setCsrfCookieName, setClientVersion, clearPrivateRequests } from './api'
 import { loginCredentialSupport, loadLoginCredentials, saveLoginCredentials, forgetLoginCredentials } from './loginCredentials'
 import './public.css'
-// 按需加载研究增强界面，保持普通工作台首次加载轻量。
+// 按需加载核心工作台、设置与研究增强界面，压低登录与首屏冷启动脚本体积。
+const CoreApp = defineAsyncComponent(() => import('./App.vue'))
+const AppearanceSettings = defineAsyncComponent(() => import('./components/AppearanceSettings.vue'))
+const MailSettings = defineAsyncComponent(() => import('./components/MailSettings.vue'))
 const SystemSettings = defineAsyncComponent(() => import('./SystemSettings.vue'))
 const ResearchWorkbench = defineAsyncComponent(() => import('./ResearchWorkbench.vue'))
 const AssistantDock = defineAsyncComponent(() => import('./components/AssistantDock.vue'))
@@ -49,7 +49,7 @@ const form = ref({ email: '', password: '', invitation: new URLSearchParams(loca
 const profiles = ref<any[]>([]), preferences = ref<any>(null), users = ref<any[]>([]), invitations = ref<any[]>([]), backups = ref<any[]>([]), siteJobs = ref<any[]>([]), personalJobs = ref<any[]>([])
 const editor = ref<any>(null), invite = ref<any>(null), exportPrompt = ref(''), exportPassword = ref('')
 const localOllama = ref<any>(null), ollamaUrlInput = ref('http://127.0.0.1:11434'), localOpenAI = ref<any>(null), localOpenAIUrl = ref('http://127.0.0.1:8080/v1'), localOpenAIKey = ref(''), prefImportFile = ref<HTMLInputElement | null>(null)
-const canManageLocalOllama = computed(() => desktopMode.value && user.value?.role === 'admin' && ['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname))
+const canManageLocalOllama = computed(() => desktopMode.value && user.value?.role === 'admin' && ['127.0.0.1', 'localhost', '[::1]', 'wails.localhost'].includes(location.hostname))
 // 仅保存可公开的供应商预设，凭据不会进入预设或列表展示字段。
 const presets = ref<any>({ cn: { base_url: 'https://api.minimax.cn/v1', model: 'MiniMax-M3.1-Flash' }, global: { base_url: 'https://api.minimax.io/v1', model: 'MiniMax-M3.1-Flash' } })
 const fees: Record<string, string> = { stock_commission: '股票佣金率', stock_minimum: '股票最低佣金（元）', etf_commission: 'ETF佣金率', etf_minimum: 'ETF最低佣金（元）', stock_transfer: '股票过户费率', stock_stamp_sell: '股票卖出印花税率', slippage_bps: '模拟滑点（基点）' }

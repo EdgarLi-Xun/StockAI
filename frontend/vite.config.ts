@@ -28,6 +28,20 @@ export default defineConfig(({ mode }) => ({
   }],
   // 开发时将 API 请求转发给本地共享后端。
   server: { port: 5173, proxy: { '/api': 'http://127.0.0.1:8765' } },
-  // 两个构建模式使用不同输出目录，ES2022 支持入口中的顶层异步导入。
-  build: { chunkSizeWarningLimit: 1100, outDir: mode === 'public' ? 'dist-public' : 'dist', target: 'es2022' },
+  // 两个构建模式使用不同输出目录，ES2022 支持入口中的顶层异步导入；独立拆分 ECharts 与图标/框架包体以优化首屏缓存。
+  build: {
+    chunkSizeWarningLimit: 1100,
+    outDir: mode === 'public' ? 'dist-public' : 'dist',
+    target: 'es2022',
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/echarts') || id.includes('node_modules/zrender')) return 'echarts-vendor'
+          if (id.includes('node_modules/lucide-vue-next')) return 'icons-vendor'
+          if (id.includes('node_modules/vue') || id.includes('node_modules/@vue')) return 'vue-vendor'
+          return undefined
+        },
+      },
+    },
+  },
 }))
