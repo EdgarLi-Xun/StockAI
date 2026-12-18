@@ -152,8 +152,8 @@ go/
 | 里程碑 | 状态 | 备注 |
 | --- | --- | --- |
 | M0：环境与基线 | 已完成 | 本机 Go `1.25.1`（工具链自动启用 `1.26.0`）+ Wails CLI `v2.17.3` 就位；`modernc.org/sqlite v1.64.0` 实测内置 SQLite `3.54.1`（`wal_fixed=true`）；已导出并验证全部密码学/AI/回测黄金向量 |
-| M1：`core` + `db` + `engine` | 进行中（已完成核心底座） | 已完成 `internal/core`（`canonical`/AES-GCM/HMAC/Ed25519/Argon2id/原生 `age`）、`internal/db`（全量 5 套 Schema + 144 触发器 + WAL 读写连接池）、`internal/ai`（NFKC 定性校验）、`internal/engine`（预算/手续费/价格规则校验/9 路并发回测与 `buy_hold`，5,000 根 K 线实测 `29.64 ms/op` vs Python `539.22 ms/op`）；待补齐模拟撮合 `simulation`、价格规则触发 `price_rules`、交易状态 `trading_status` 与报告事实 `report_facts` |
-| M2：`stockai-hub` | 待开始 | — |
+| M1：`core` + `db` + `engine` | 已完成 | 已完成 `internal/core`（含跨进程 `ProcessLock`、`time`/邮箱校验、密码学套件）、`internal/db`（全量 5 套 Schema + 144 触发器 + WAL 读写连接池）、`internal/ai`（NFKC 定性校验）、`internal/engine`（预算/手续费/9 路并发回测与 `buy_hold`，5,000 根 K 线实测 `29.64 ms/op` vs Python `539.22 ms/op`；以及 `trading_status`、`simulation` 双模式撮合、`price_rules`、`analytics`、`report_facts`） |
+| M2：`stockai-hub` | 已完成 | 已完成 `internal/hub` 全部 14 条 HTTP 路由、HMAC 权威链崩溃恢复/防篡改/防回滚校验、密文清理与 `cmd/stockai-hub` CLI；单二进制实测体积 Windows `10.43 MB` / Linux `10.33 MB`（`CGO_ENABLED=0` 静态交叉编译），全量黑盒与 CLI 冒烟通过 |
 | M3：`collectors` | 待开始 | — |
 | M4：`stockai-cloud` + `stockai-local` | 待开始 | — |
 | M5：`stockai-desktop` + 前端优化 | 待开始 | — |
