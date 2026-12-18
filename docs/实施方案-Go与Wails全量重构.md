@@ -155,6 +155,6 @@ go/
 | M1：`core` + `db` + `engine` | 已完成 | 已完成 `internal/core`（含跨进程 `ProcessLock`、`time`/邮箱校验、密码学套件）、`internal/db`（全量 5 套 Schema + 144 触发器 + WAL 读写连接池）、`internal/ai`（NFKC 定性校验）、`internal/engine`（预算/手续费/9 路并发回测与 `buy_hold`，5,000 根 K 线实测 `29.64 ms/op` vs Python `539.22 ms/op`；以及 `trading_status`、`simulation` 双模式撮合、`price_rules`、`analytics`、`report_facts`） |
 | M2：`stockai-hub` | 已完成 | 已完成 `internal/hub` 全部 14 条 HTTP 路由、HMAC 权威链崩溃恢复/防篡改/防回滚校验、密文清理与 `cmd/stockai-hub` CLI；单二进制实测体积 Windows `10.43 MB` / Linux `10.33 MB`（`CGO_ENABLED=0` 静态交叉编译），全量黑盒与 CLI 冒烟通过 |
 | M3：`collectors` | 已完成 | 已完成 `internal/collectors`（`normalize.go` 含内嵌 `tzdata` A/港/美股时区转换与 OHLCV 校验、`native.go` 纯 Go 主力公开源与 `dslipak/pdf` 前两页文本抽取、`spots.go` 东财批量最新价/美股择优/场外基金估值、`dispatcher.go` 原生与可插拔 Python worker 超时隔离调度、`service.go` 并发编排）；全离线 `httptest` 与双模式子进程回归测试全部通过 |
-| M4：`stockai-cloud` + `stockai-local` | 待开始 | — |
+| M4：`stockai-cloud` + `stockai-local` | 进行中（M4a 已完成） | **M4a 已完成**：`internal/ai`（Ollama / OpenAI 兼容客户端、SSRF 公网单播校验、结构化报告校验与三轮助手查证）、`internal/local`（安全鉴权/LAN/PBKDF2、ZIP 原子备份恢复与全部 49 条本地 HTTP 路由）、`cmd/stockai-server`（`--mode local` 入口，单二进制体积 Windows `12.63 MB` / Linux `12.48 MB`）；`go vet` 零告警且 7 个 Go 包全量测试通过。待推进 **M4b**（`sync`/`upgrades`/原生 `age` 备份/SMTP）与 **M4c**（`stockai-cloud` 166 路由与拆槽并发任务调度） |
 | M5：`stockai-desktop` + 前端优化 | 待开始 | — |
 | M6：打包与全面验收 | 待开始 | — |

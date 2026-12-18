@@ -18,6 +18,7 @@ import (
 // so high-concurrency reads never contend on writes and writes avoid SQLITE_BUSY storms.
 type Pool struct {
 	Path      string
+	opts      PoolOptions
 	ReadDB    *sql.DB
 	WriteDB   *sql.DB
 	writeMu   sync.Mutex
@@ -109,9 +110,39 @@ func OpenPool(path string, opts PoolOptions) (*Pool, error) {
 
 	return &Pool{
 		Path:    path,
+		opts:    opts,
 		ReadDB:  readDB,
 		WriteDB: writeDB,
 	}, nil
+}
+
+// ReplaceFromFile atomically swaps the underlying SQLite file with srcBytes while holding writeMu.
+func (p *Pool) ReplaceFromFile(srcBytes []byte, atomicWrite func(path string, value []byte) error) error {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	_ = p.ReadDB.Close()
+	_ = p.WriteDB.Close()
+	_ = os.Remove(p.Path + "-wal")
+	_ = os.Remove(p.Path + "-shm")
+	if err := atomicWrite(p.Path, srcBytes); err != nil {
+		return err
+	}
+	writeDB, err := sql.Open("sqlite", buildDSN(p.Path, p.opts, false))
+	if err != nil {
+		return err
+	}
+	writeDB.SetMaxOpenConns(1)
+	writeDB.SetMaxIdleConns(1)
+	readDB, err := sql.Open("sqlite", buildDSN(p.Path, p.opts, true))
+	if err != nil {
+		_ = writeDB.Close()
+		return err
+	}
+	readDB.SetMaxOpenConns(p.opts.MaxReadConns)
+	readDB.SetMaxIdleConns(p.opts.MaxReadConns)
+	p.WriteDB = writeDB
+	p.ReadDB = readDB
+	return nil
 }
 
 func checkMinimumCapability(conn *sql.DB) error {
