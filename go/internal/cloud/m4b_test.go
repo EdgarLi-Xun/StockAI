@@ -354,10 +354,14 @@ func TestSMTPSettingsAndMailOutboxStateMachine(t *testing.T) {
 		if err := QueueAuthMail(ctx, keys, tx, "auth:1", store.SiteID, "u1", "verify", "tok_verify_123", 3600); err != nil {
 			return err
 		}
-		if err := QueueReport(ctx, store, keys, tx, "u1", "rep1", ts); err != nil {
+		_, _ = tx.ExecContext(ctx, `UPDATE mail_outbox SET created_at=?,next_at=? WHERE id='auth:1'`,
+			core.StampUTC(time.Now().UTC().Add(-3*time.Second)), core.StampUTC(time.Now().UTC().Add(-3*time.Second)))
+		ts2 := core.StampUTC(time.Now().UTC().Add(-2 * time.Second))
+		if err := QueueReport(ctx, store, keys, tx, "u1", "rep1", ts2); err != nil {
 			return err
 		}
-		if err := QueueTaskFailure(ctx, store, keys, tx, "u1", "job_fail_1", "抓取超时", ts); err != nil {
+		ts3 := core.StampUTC(time.Now().UTC().Add(-1 * time.Second))
+		if err := QueueTaskFailure(ctx, store, keys, tx, "u1", "job_fail_1", "抓取超时", ts3); err != nil {
 			return err
 		}
 		return nil
