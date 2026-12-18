@@ -154,7 +154,7 @@ go/
 | M0：环境与基线 | 已完成 | 本机 Go `1.25.1`（工具链自动启用 `1.26.0`）+ Wails CLI `v2.17.3` 就位；`modernc.org/sqlite v1.64.0` 实测内置 SQLite `3.54.1`（`wal_fixed=true`）；已导出并验证全部密码学/AI/回测黄金向量 |
 | M1：`core` + `db` + `engine` | 已完成 | 已完成 `internal/core`（含跨进程 `ProcessLock`、`time`/邮箱校验、密码学套件）、`internal/db`（全量 5 套 Schema + 144 触发器 + WAL 读写连接池）、`internal/ai`（NFKC 定性校验）、`internal/engine`（预算/手续费/9 路并发回测与 `buy_hold`，5,000 根 K 线实测 `29.64 ms/op` vs Python `539.22 ms/op`；以及 `trading_status`、`simulation` 双模式撮合、`price_rules`、`analytics`、`report_facts`） |
 | M2：`stockai-hub` | 已完成 | 已完成 `internal/hub` 全部 14 条 HTTP 路由、HMAC 权威链崩溃恢复/防篡改/防回滚校验、密文清理与 `cmd/stockai-hub` CLI；单二进制实测体积 Windows `10.43 MB` / Linux `10.33 MB`（`CGO_ENABLED=0` 静态交叉编译），全量黑盒与 CLI 冒烟通过 |
-| M3：`collectors` | 待开始 | — |
+| M3：`collectors` | 已完成 | 已完成 `internal/collectors`（`normalize.go` 含内嵌 `tzdata` A/港/美股时区转换与 OHLCV 校验、`native.go` 纯 Go 主力公开源与 `dslipak/pdf` 前两页文本抽取、`spots.go` 东财批量最新价/美股择优/场外基金估值、`dispatcher.go` 原生与可插拔 Python worker 超时隔离调度、`service.go` 并发编排）；全离线 `httptest` 与双模式子进程回归测试全部通过 |
 | M4：`stockai-cloud` + `stockai-local` | 待开始 | — |
 | M5：`stockai-desktop` + 前端优化 | 待开始 | — |
 | M6：打包与全面验收 | 待开始 | — |
