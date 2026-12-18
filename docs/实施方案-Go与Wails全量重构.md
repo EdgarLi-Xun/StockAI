@@ -151,8 +151,8 @@ go/
 
 | 里程碑 | 状态 | 备注 |
 | --- | --- | --- |
-| M0：环境与基线 | 进行中 | 方案文档已落盘，待安装 Go / Wails 并初始化 `go/` 与黄金向量 |
-| M1：`core` + `db` + `engine` | 待开始 | — |
+| M0：环境与基线 | 已完成 | 本机 Go `1.25.1`（工具链自动启用 `1.26.0`）+ Wails CLI `v2.17.3` 就位；`modernc.org/sqlite v1.64.0` 实测内置 SQLite `3.54.1`（`wal_fixed=true`）；已导出并验证全部密码学/AI/回测黄金向量 |
+| M1：`core` + `db` + `engine` | 进行中（已完成核心底座） | 已完成 `internal/core`（`canonical`/AES-GCM/HMAC/Ed25519/Argon2id/原生 `age`）、`internal/db`（全量 5 套 Schema + 144 触发器 + WAL 读写连接池）、`internal/ai`（NFKC 定性校验）、`internal/engine`（预算/手续费/价格规则校验/9 路并发回测与 `buy_hold`，5,000 根 K 线实测 `29.64 ms/op` vs Python `539.22 ms/op`）；待补齐模拟撮合 `simulation`、价格规则触发 `price_rules`、交易状态 `trading_status` 与报告事实 `report_facts` |
 | M2：`stockai-hub` | 待开始 | — |
 | M3：`collectors` | 待开始 | — |
 | M4：`stockai-cloud` + `stockai-local` | 待开始 | — |

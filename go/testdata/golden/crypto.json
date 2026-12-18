@@ -1,0 +1,181 @@
+{
+  "canonical_cases": [
+    {
+      "name": "basic_unicode_and_html",
+      "input": {
+        "z": 1,
+        "a": "中文<script>&\"'test",
+        "m": [
+          true,
+          false,
+          null,
+          0,
+          -42
+        ]
+      },
+      "canonical": "{\"a\":\"中文<script>&\\\"'test\",\"m\":[true,false,null,0,-42],\"z\":1}",
+      "digest": "5325b33aaedf23365ee4f8e0e604c662f0df7f965248c20bf0b5f9a1b8fc0855"
+    },
+    {
+      "name": "nested_sort",
+      "input": {
+        "b": {
+          "2": "two",
+          "1": "one",
+          "a": {
+            "k": "v"
+          }
+        },
+        "a": []
+      },
+      "canonical": "{\"a\":[],\"b\":{\"1\":\"one\",\"2\":\"two\",\"a\":{\"k\":\"v\"}}}",
+      "digest": "293eef6a0a3adf7c798bc8c7f2ad0992288189fc3c2e8838788d03f53bddf4a6"
+    },
+    {
+      "name": "numbers",
+      "input": {
+        "int": 100,
+        "float_frac": 12.34,
+        "float_zero": 0.0,
+        "neg": -0.05
+      },
+      "canonical": "{\"float_frac\":12.34,\"float_zero\":0.0,\"int\":100,\"neg\":-0.05}",
+      "digest": "6da2a3cc92cede7893e5f5d9b634f060df2c7681a95d40e47d47c4be82c9ca8c"
+    },
+    {
+      "name": "empty",
+      "input": {},
+      "canonical": "{}",
+      "digest": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    }
+  ],
+  "keyring": {
+    "key1_b64": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+    "key2_b64": "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0A=",
+    "active": 2,
+    "plaintext": "sk-test-中文-secret-<&>",
+    "site": "site_abc123",
+    "user": "user_001",
+    "resource": "profile_001",
+    "purpose": "model_credential",
+    "sealed_envelope": "{\"version\":2,\"nonce\":\"/K2j2UmbrJtBWuEW\",\"cipher\":\"l9ncXZrrLvCf9T4vSKRUC/Xx8Cwiit1Q3hfpi1vTFszxzCplhYLNKyw=\"}",
+    "sign_v1_input": "erasure:user_001:1",
+    "sign_v1_hex": "809d0e1d08bf327bd635e097979409eb4d60ee162d80f92c1a1dadddf00bc006",
+    "sign_v2_input": "erasure:user_001:2",
+    "sign_v2_hex": "b48e5de5ceea8c326768b728f3780744a62612160ab8bb968397fe5827cc15c9"
+  },
+  "sync_protocol": {
+    "key1_b64": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+    "key2_b64": "ISIjJCUmJygpKissLS4vMDEyMzQ1Njc4OTo7PD0+P0A=",
+    "space": "space_12345678",
+    "kind": "object",
+    "generation": 2,
+    "payload": {
+      "id": "op_12345678",
+      "name": "自选<测试>&1",
+      "count": 3,
+      "active": true
+    },
+    "sealed_json": "{\"cipher\":\"fYLhyY5jRydbvwhWVNn9rtKI1V1nduaNuwVrUthuxDt2h9+cG2Upkhb3snXhSu4z8xf9tgMk74xVgU0SeBwCpcET/eVyozedJimzdhy/ZXq5wuLqYRE=\",\"key_version\":2,\"kind\":\"object\",\"nonce\":\"lCorJLYVKq6ygqoG\",\"protocol\":1,\"space\":\"space_12345678\"}"
+  },
+  "ed25519_trust": {
+    "seed_b64": "ZGVmZ2hpamtsbW5vcHFyc3R1dnd4eXp7fH1+f4CBgoM=",
+    "public_key": {
+      "keytype": "ed25519",
+      "public": "C7w0aldmfDgBIL2cf9flHSxf3+o3zS9b9AWyxr9vLXg="
+    },
+    "keyid": "a13922d8cee21a81bff2a8dc7567623ec0d9024517958c57adfd4941f32ee49f",
+    "root_envelope": {
+      "signed": {
+        "_type": "stockai-root/1",
+        "version": 1,
+        "expires": "2099-12-31T23:59:59+00:00",
+        "keys": {
+          "a13922d8cee21a81bff2a8dc7567623ec0d9024517958c57adfd4941f32ee49f": {
+            "keytype": "ed25519",
+            "public": "C7w0aldmfDgBIL2cf9flHSxf3+o3zS9b9AWyxr9vLXg="
+          }
+        },
+        "roles": {
+          "root": {
+            "keyids": [
+              "a13922d8cee21a81bff2a8dc7567623ec0d9024517958c57adfd4941f32ee49f"
+            ],
+            "threshold": 1
+          },
+          "releases": {
+            "keyids": [
+              "a13922d8cee21a81bff2a8dc7567623ec0d9024517958c57adfd4941f32ee49f"
+            ],
+            "threshold": 1
+          }
+        }
+      },
+      "signatures": [
+        {
+          "keyid": "a13922d8cee21a81bff2a8dc7567623ec0d9024517958c57adfd4941f32ee49f",
+          "sig": "scP4DU+rLEgmzKS4LRq+LKiZnquHgvezG7bbPSBQe405ppnkuubdQk0FCIyGlOgpBTDTYIoFRpIMEpkMwWfKBQ=="
+        }
+      ]
+    },
+    "release_envelope": {
+      "signed": {
+        "_type": "stockai-release/1",
+        "component": "desktop",
+        "platform": "windows",
+        "architecture": "amd64",
+        "form": "exe",
+        "channel": "stable",
+        "sequence": 1,
+        "version": "3.2.30",
+        "minimum_source": "3.2.0",
+        "expires": "2099-12-31T23:59:59+00:00",
+        "accepts": {
+          "schema": [
+            1,
+            2
+          ],
+          "api": [
+            1
+          ],
+          "sync": [
+            1
+          ]
+        },
+        "provides": {
+          "schema": 2,
+          "api": 1,
+          "sync": 1
+        },
+        "migration": "none",
+        "rollback": {
+          "supported": true
+        },
+        "package": {
+          "url": "https://example.com/StockAI-3.2.30-Setup.exe",
+          "size": 12345678,
+          "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "signatures": [
+        {
+          "keyid": "a13922d8cee21a81bff2a8dc7567623ec0d9024517958c57adfd4941f32ee49f",
+          "sig": "LXyBMl/opOEdUv8Yn/diiSZzzLgVyHp2y6nKWTn+l9LG7RKkItnwV5Miuriq2r+uL69FvXuPpa/li/YGAT3RCA=="
+        }
+      ]
+    }
+  },
+  "argon2": {
+    "password": "StockAI-Test-Pass-2026!",
+    "phc_hash": "$argon2id$v=19$m=65536,t=2,p=2$MTjzLz95O0+Q9F1ivEye9A$NlUj1pGpMaEKPDO06BcFy7Ue8ahQa3rIg3TguHVx3eM",
+    "wrong_password": "StockAI-Wrong-Pass-2026!"
+  },
+  "hub_hmac": {
+    "key_b64": "AQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHyA=",
+    "value": {
+      "seq": 7,
+      "chain": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    "signature_hex": "d2a99520d254c155c419014c9b78a745467b29cb98b860ae20c46f3f9ca13829"
+  }
+}
