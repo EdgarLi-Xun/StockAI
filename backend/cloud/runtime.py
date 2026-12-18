@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import threading
+import time
 import uuid
 import os
 import sqlite3
@@ -13,7 +14,31 @@ from . import backups,collector,jobs,mail
 from .auth import Auth
 from .crypto import Keyring
 from .lifecycle import ErasureJournal,ProcessLock,reconcile,recover_swap,clean_staging
-from .store import Store,database_busy,stamp,json_text
+from .store import Store,database_busy,stamp,json_text,take_boot_schema,wal_fixed
+
+
+# 非首屏任务的启动等待秒数。测试可整体替换此表；0 表示立即运行。stop 被设置时 wait 会马上返回。
+START_DELAYS={
+    "spot-quotes":5,
+    "site-control":6,
+    "research-rules":9,
+    "research-observations":12,
+    "personal-sync":15,
+    "trading-status":8,
+    "site-collector":10,
+    "site-backups":45,
+    "release-check":40,
+}
+
+
+def _startup_profile(path,stage,started,*,desktop=False):
+    if not desktop or os.environ.get("STOCKAI_STARTUP_PROFILE")!="1":
+        return
+    try:
+        with open(path,"a",encoding="utf-8") as handle:
+            handle.write(f"startup_profile {stage} {time.perf_counter()-started:.3f}\n")
+    except OSError:
+        pass
 
 
 # 持有服务资源与后台线程，保证启动恢复和退出收尾的统一顺序。
@@ -25,10 +50,17 @@ class Runtime:
 
     # 获取独占锁，恢复目录及权威记录，再初始化存储与后台线程。
     def start(self):
+        started=time.perf_counter()
         self.lock=ProcessLock(self.cfg.erasures/"service.lock");self.lock.__enter__()
         try:
             self.keys=Keyring(self.cfg.key_file);recover_swap(self.cfg,self.keys)
-            self.store=Store(self.cfg).initialize()
+            if take_boot_schema(self.cfg.data):
+                fixed=wal_fixed(sqlite3.sqlite_version)
+                if not fixed and not self.cfg.dev:
+                    raise RuntimeError("SQLite 需要 WAL-reset 修复版本（3.51.3+、3.50.7 或3.44.6）；拒绝启动公网服务")
+                self.store=Store(self.cfg)
+            else:
+                self.store=Store(self.cfg).initialize()
             self.auth=Auth(self.store,self.keys);self.journal=ErasureJournal(self.store,self.keys)
             reconcile(self.store,self.journal)
             from .research_control import control
@@ -46,9 +78,9 @@ class Runtime:
             clean_staging(self.store)
             jobs.recover(self.store)
             if self.store.cfg.background:
-                collector.queue_trading_status(self.store)
                 for i in range(2):
                     self._start(self._worker,f"report-{i}")
+                self._start(self._queue_trading_status,"trading-status")
                 self._start(self._control,"site-control")
                 self._start(self._site,"site-collector")
                 self._start(self._maintenance,"site-backups")
@@ -61,10 +93,25 @@ class Runtime:
             return self
         except BaseException:
             self.lock.__exit__();self.lock=None;raise
+        finally:
+            _startup_profile(self.cfg.data.parent/"desktop.log","runtime_start",started,desktop=self.cfg.desktop_mode)
 
-    # 创建具名守护线程并登记，供统一停止时等待收尾。
+    def _queue_trading_status(self):
+        if self.paused():
+            return
+        try:
+            collector.queue_trading_status(self.store)
+        except Exception:
+            pass
+
+    # 创建具名守护线程并登记，供统一停止时等待收尾。delay 期间 stop 被设置则直接退出。
     def _start(self,fn,name):
-        thread=threading.Thread(target=fn,name=name,daemon=True);self.threads.append(thread);thread.start()
+        delay=START_DELAYS.get(name,0)
+        def run():
+            if delay and self.stop.wait(delay):
+                return
+            fn()
+        thread=threading.Thread(target=run,name=name,daemon=True);self.threads.append(thread);thread.start()
 
     # 通知后台线程停止，等待处理结束后才释放服务独占锁。
     def close(self):

@@ -52,9 +52,12 @@ class Control:
                 c.executescript("CREATE TABLE IF NOT EXISTS ledger(seq INTEGER PRIMARY KEY,previous TEXT NOT NULL,payload TEXT NOT NULL,signature TEXT NOT NULL,version INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS usage(id TEXT PRIMARY KEY,user_id TEXT NOT NULL,day TEXT NOT NULL,month TEXT NOT NULL,state TEXT NOT NULL,payload TEXT NOT NULL); CREATE INDEX IF NOT EXISTS ix_usage_owner ON usage(user_id,day,month,state); CREATE TABLE IF NOT EXISTS deletions(user_id TEXT NOT NULL,kind TEXT NOT NULL,id TEXT NOT NULL,ts TEXT NOT NULL,PRIMARY KEY(user_id,kind,id));")
             self.write_head(0,'')
         self.verify()
+        verified=self._anchor_bytes()
         if not initialized:
             self.import_legacy_usage()
         store.execute("INSERT OR IGNORE INTO cloud_meta VALUES('research_authority_initialized','1')")
+        # 仅当构造函数刚验完且后续导入没有改锚点时，紧接着的一次 reconcile 可以复用。
+        self._reuse_verify=verified if verified is not None and self._anchor_bytes()==verified else None
 
     # 把已有模型调用幂等导入独立用量账本，保留已发送和不确定调用的计数。
     def import_legacy_usage(self):
@@ -101,6 +104,36 @@ class Control:
         c.execute('INSERT INTO ledger VALUES(?,?,?,?,?)',(seq,prev,encoded,signature,self.keys.active))
         return seq,signature
 
+    def _anchor_bytes(self):
+        try:
+            return self.head.read_bytes()
+        except OSError:
+            return None
+
+    def _projection_matches(self,c,usages,deleted):
+        """投影与刚验过的账本一致时不必整表重写。"""
+        rows=list(c.execute('SELECT id,user_id,day,month,state,payload FROM usage'))
+        if len(rows)!=len(usages):
+            return False
+        for row in rows:
+            value=usages.get(row['id'])
+            if value is None or (row['user_id'],row['day'],row['month'],row['state'])!=(value['user_id'],value['day'],value['month'],value['state']):
+                return False
+            try:
+                stored=json.loads(row['payload'])
+            except ValueError:
+                return False
+            if stored!=value:
+                return False
+        drows=list(c.execute('SELECT user_id,kind,id,ts FROM deletions'))
+        if len(drows)!=len(deleted):
+            return False
+        for row in drows:
+            value=deleted.get((row['user_id'],row['kind'],row['id']))
+            if not value or value['ts']!=row['ts']:
+                return False
+        return True
+
     # 核对站点、签名链和锚点，重建用量及删除投影并检测账本回退。
     def verify(self):
         with self.lock:
@@ -126,10 +159,13 @@ class Control:
                         del deleted[key];del delete_signatures[key]
                     if seq==head['seq'] and prev==head['chain']: anchor=True
                 if seq<head['seq'] or not anchor: raise RuntimeError('研究权威记录被回退')
-                c.execute('DELETE FROM usage');c.execute('DELETE FROM deletions')
-                for v in usages.values(): c.execute('INSERT INTO usage VALUES(?,?,?,?,?,?)',(v['id'],v['user_id'],v['day'],v['month'],v['state'],json_text(v)))
-                for v in deleted.values(): c.execute('INSERT INTO deletions VALUES(?,?,?,?)',(v['user_id'],v['kind'],v['id'],v['ts']))
+                self.projection_rebuilt=not self._projection_matches(c,usages,deleted)
+                if self.projection_rebuilt:
+                    c.execute('DELETE FROM usage');c.execute('DELETE FROM deletions')
+                    for v in usages.values(): c.execute('INSERT INTO usage VALUES(?,?,?,?,?,?)',(v['id'],v['user_id'],v['day'],v['month'],v['state'],json_text(v)))
+                    for v in deleted.values(): c.execute('INSERT INTO deletions VALUES(?,?,?,?)',(v['user_id'],v['kind'],v['id'],v['ts']))
             if seq>head['seq']: self.write_head(seq,prev)
+            self._reuse_verify=None
         return {'usage':len(usages),'deletions':len(deleted)}
 
     # 在同一事务中核对日月上限并预留一次调用，避免并发超额。
@@ -209,7 +245,12 @@ class Control:
 
     # 校验独立账本后重新应用删除，并处理被中断的提醒投递状态。
     def reconcile(self,store=None):
-        target=store or self.store;self.verify()
+        target=store or self.store
+        token=self._anchor_bytes()
+        reusable=getattr(self,'_reuse_verify',None)
+        self._reuse_verify=None
+        if reusable is None or reusable!=token:
+            self.verify()
         with self.tx() as c: rows=[dict(r) for r in c.execute('SELECT * FROM deletions')]
         with target.publish_lock,target.tx(immediate=True) as c:
             for r in rows:

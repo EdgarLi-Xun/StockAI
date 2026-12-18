@@ -155,6 +155,18 @@ def local_config(home,port,background=True):
     return CloudConfig(data=home/"data",erasures=control,key_file=home/"secrets/keys.json",public_url=f"http://127.0.0.1:{port}",dev=True,desktop_mode=True,desktop_instance=instance_id(home),desktop_origins=local_origins(port,bool(networks)),desktop_lan_networks=networks,background=background,ollama_url=read_ollama_url(control),ollama_enabled=True,age_bin=str(tools/"age.exe"),age_recipient=recipient)
 
 
+def startup_profile(home,stage,started):
+    """STOCKAI_STARTUP_PROFILE=1 时把单个阶段耗时追加到工作区 desktop.log。"""
+    if os.environ.get("STOCKAI_STARTUP_PROFILE")!="1":
+        return
+    try:
+        path=Path(home)/"desktop.log"
+        with path.open("a",encoding="utf-8") as handle:
+            handle.write(f"startup_profile {stage} {time.perf_counter()-started:.3f}\n")
+    except OSError:
+        pass
+
+
 def prepare(home):
     """Never reconstruct missing authority for an already prepared workspace."""
     from backend.cloud.crypto import Keyring,atomic_private
@@ -188,25 +200,52 @@ def prepare(home):
             result=subprocess.run([str(keygen)],capture_output=True,timeout=15,**flags)
             if result.returncode:raise RuntimeError("本机备份身份生成失败")
             atomic_private(identity,result.stdout);atomic_private(marker,b"1")
+        from backend.cloud.store import mark_boot_schema
+        mark_boot_schema(cfg.data)
 
 
 class Host:
     def __init__(self,home,preferred=8765,background=True):
         self.home=home;self.port=choose_port(preferred);self.url=f"http://127.0.0.1:{self.port}"
         self.background=background;self.server=None;self.thread=None;self.error=None
+        self._stop=threading.Event();self._server_lock=threading.Lock()
 
     def start(self):
-        import uvicorn
-        from backend.public_app import create_app
-        prepare(self.home)
-        cfg=local_config(self.home,self.port,self.background)
-        bind_host="0.0.0.0" if cfg.desktop_lan_networks else "127.0.0.1"
-        self.server=uvicorn.Server(uvicorn.Config(create_app(cfg),host=bind_host,port=self.port,workers=1,proxy_headers=False,loop="asyncio",http="h11",ws="none",lifespan="on",access_log=False,log_level="warning",log_config=None))
         def run():
-            try:self.server.run()
+            try:self._boot()
             except BaseException as exc:self.error=exc
         self.thread=threading.Thread(target=run,name="stockai-local-service",daemon=True);self.thread.start()
         return self
+
+    def _boot(self):
+        if self._stop.is_set():
+            return
+        started=time.perf_counter()
+        try:
+            prepare(self.home)
+        finally:
+            startup_profile(self.home,"prepare",started)
+        if self._stop.is_set():
+            return
+        import uvicorn
+        from backend.public_app import create_app
+        cfg=local_config(self.home,self.port,self.background)
+        started=time.perf_counter()
+        try:
+            app=create_app(cfg)
+        finally:
+            startup_profile(self.home,"create_app",started)
+        if self._stop.is_set():
+            return
+        bind_host="0.0.0.0" if cfg.desktop_lan_networks else "127.0.0.1"
+        server=uvicorn.Server(uvicorn.Config(app,host=bind_host,port=self.port,workers=1,proxy_headers=False,loop="asyncio",http="h11",ws="none",lifespan="on",access_log=False,log_level="warning",log_config=None))
+        with self._server_lock:
+            if self._stop.is_set():
+                return
+            self.server=server
+        if self._stop.is_set():
+            server.should_exit=True
+        server.run()
 
     def ready(self):
         value=health(self.port)
@@ -215,12 +254,19 @@ class Host:
     def wait(self,seconds=45,process_events=None):
         until=time.monotonic()+seconds
         while time.monotonic()<until:
+            if self._stop.is_set():return
             if self.error:raise RuntimeError("本机服务启动失败，请查看工作区的 desktop.log") from self.error
             if self.ready():return
+            if self.thread and not self.thread.is_alive():
+                if self.error:raise RuntimeError("本机服务启动失败，请查看工作区的 desktop.log") from self.error
+                raise RuntimeError("本机服务启动失败，请查看工作区的 desktop.log")
             if process_events:process_events()
             time.sleep(.05)
         raise RuntimeError("本机服务启动超时，请查看工作区的 desktop.log")
 
     def close(self):
-        if self.server:self.server.should_exit=True
+        self._stop.set()
+        with self._server_lock:
+            server=self.server
+        if server:server.should_exit=True
         if self.thread:self.thread.join(timeout=8)

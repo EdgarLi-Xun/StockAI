@@ -26,7 +26,7 @@ TERMINAL={'succeeded','rolled_back','failed','cancelled','manual_recovery'}
 class Manager(Cache):
     def __init__(self,cfg,keys,*,component='web',version=VERSION,form='source',root_file=None,source='',store=None,fetcher=None,identity=None):
         self.cfg,self.keys,self.component,self.version,self.form=cfg,keys,component,version,form;self.store=store
-        self.folder=cfg.erasures/'upgrades';self.state=State(self.folder,keys.keys[min(keys.keys)])
+        self.folder=cfg.erasures/'upgrades';state_key=keys.keys[min(keys.keys)];self.state=State.reuse(self.folder,state_key) or State(self.folder,state_key)
         self._download_guard=threading.Lock();self._download_cancel={};self._download_conn={}
         self.root_file=root_file;self.source=source or DEFAULT_SOURCE;self.fetcher=fetcher or Fetcher();self.checkpoints=Checkpoints(cfg,component,identity)
         self.target={'component':component,'version':version,'platform':'windows' if component=='desktop' else 'linux','architecture':'x64' if platform.machine().lower() in ('amd64','x86_64') else platform.machine().lower(),'form':form,'capabilities':{'api':1,'sync':1,'schema':3}}

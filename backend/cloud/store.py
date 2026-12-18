@@ -7,6 +7,7 @@ import threading
 import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from pathlib import Path
 
 from backend.db import SCHEMA as LEGACY_SCHEMA
 from .config import CloudConfig
@@ -149,6 +150,32 @@ def json_text(value):
 def wal_fixed(version):
     v=tuple(map(int,version.split(".")))
     return v>=(3,51,3) or (3,50,7)<=v<(3,51,0) or (3,44,6)<=v<(3,45,0)
+
+
+# 仅供同一次桌面启动在 prepare 与 Runtime.start 之间跳过第二遍建表。显式 initialize() 始终完整执行。
+_boot_schema={};_boot_schema_lock=threading.Lock()
+
+
+def mark_boot_schema(data):
+    """记录 prepare 刚写完的库文件指纹。文件一变，后续启动仍会完整初始化。"""
+    path=Path(data)/"stockai.sqlite3"
+    if not path.is_file():
+        return
+    st=path.stat()
+    with _boot_schema_lock:
+        _boot_schema[str(Path(data).resolve())]=(st.st_mtime_ns,st.st_size)
+
+
+def take_boot_schema(data):
+    """取走一次指纹。不匹配或已被消费时，调用方必须走完整 initialize()。"""
+    key=str(Path(data).resolve())
+    with _boot_schema_lock:
+        expected=_boot_schema.pop(key,None)
+    path=Path(data)/"stockai.sqlite3"
+    if expected is None or not path.is_file():
+        return False
+    st=path.stat()
+    return expected==(st.st_mtime_ns,st.st_size)
 
 
 # 封装共享数据库访问，并提供用户隔离和发布阶段的同步机制。

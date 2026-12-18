@@ -134,6 +134,7 @@ function useLocalOpenAIModel(modelName: string) {
 }
 // 邮箱验证完成后按管理页面加载本人数据或管理员站点资料。
 async function loadView() {
+  if (view.value === 'account' && credentialSupport.value === null) void loginCredentialSupport().then(value => { credentialSupport.value = value })
   if (!user.value?.verified) return
   try {
     if (view.value === 'models') { profiles.value = await api('/me/model-profiles'); personalJobs.value = (await api('/me/jobs')).jobs.filter((j: any) => j.kind === 'profile_test'); presets.value = await api('/me/model-presets'); const local = profiles.value.find((p: any) => p.provider === 'local_openai' && p.is_default) || profiles.value.find((p: any) => p.provider === 'local_openai'); if (local?.base_url) localOpenAIUrl.value = local.base_url; if (canManageLocalOllama.value) void loadLocalOllama() }
@@ -251,7 +252,35 @@ async function eraseAccount() { await action(async () => { const r = await post(
 const hasDrafts=computed(()=>!!editor.value || (view.value==='preferences'&&JSON.stringify(preferences.value)!==preferencesBaseline.value) || !!mailSettings.value?.dirty || !!core.value?.dirty || !!workbench.value?.dirty || !!systemSettings.value?.dirty || !!assistantDock.value?.dirty)
 watch(hasDrafts,value=>{if(user.value?.verified)void post('/me/client-state',{id:draftClient,dirty:value}).catch(()=>{})})
 // 挂载时建立 CSRF 与账号状态；用户编辑期间暂停管理数据轮询。
-onMounted(async () => { window.addEventListener('hashchange', hashChanged); try { const health=await fetch('/api/health',{credentials:'same-origin'}).then(r=>{if(!r.ok)throw new Error('本机或站点服务暂不可用');return r.json()});desktopMode.value=health.desktop===true;needsSetup.value=desktopMode.value&&!health.initialized;appVersion.value=typeof health.version==='string'?health.version:'';setClientVersion(appVersion.value);setCsrfCookieName(health.csrf_cookie||'');if(desktopMode.value)providerNames.ollama='本机 Ollama';await api('/auth/csrf'); if(!needsSetup.value)await refreshUser();credentialSupport.value=await loginCredentialSupport();if(!user.value&&!needsSetup.value)await restoreSavedLogin();if(user.value?.verified&&['dashboard','login','register'].includes(route.value)){route.value=await initialWorkspaceRoute();history.replaceState(null,'','#'+route.value)} await loadView() } catch (e: any) { error.value = e.message } finally { booting.value = false }; timer = setInterval(() => { if(user.value?.verified)void post('/me/client-state',{id:draftClient,dirty:hasDrafts.value}).catch(()=>{}); if (user.value && !busy.value && !editor.value && !document.hidden && ['models', 'admin'].includes(view.value)) void loadView() }, 6000) })
+onMounted(async () => {
+  window.addEventListener('hashchange', hashChanged)
+  try {
+    const health = await fetch('/api/health', { credentials: 'same-origin' }).then(r => { if (!r.ok) throw new Error('本机或站点服务暂不可用'); return r.json() })
+    desktopMode.value = health.desktop === true
+    needsSetup.value = desktopMode.value && !health.initialized
+    appVersion.value = typeof health.version === 'string' ? health.version : ''
+    setClientVersion(appVersion.value)
+    setCsrfCookieName(health.csrf_cookie || '')
+    if (desktopMode.value) providerNames.ollama = '本机 Ollama'
+    let setup: any = null
+    if (needsSetup.value) {
+      const [, support] = await Promise.all([api('/auth/csrf'), loginCredentialSupport()])
+      credentialSupport.value = support
+    } else {
+      const setupRequest = api('/me/workspace-setup', { allowAnonymous: true }).then(value => { setup = value }).catch((e: any) => { if (e.status !== 401 && e.status !== 403) throw e })
+      await Promise.all([api('/auth/csrf'), refreshUser(), setupRequest])
+      if (!user.value) {
+        credentialSupport.value = await loginCredentialSupport()
+        await restoreSavedLogin()
+      } else if (user.value.verified && ['dashboard', 'login', 'register'].includes(route.value)) {
+        route.value = setup ? (setup.required || setup.first_merge ? 'system' : 'dashboard') : await initialWorkspaceRoute()
+        history.replaceState(null, '', '#' + route.value)
+      }
+    }
+    await loadView()
+  } catch (e: any) { error.value = e.message } finally { booting.value = false }
+  timer = setInterval(() => { if (user.value?.verified) void post('/me/client-state', { id: draftClient, dirty: hasDrafts.value }).catch(() => {}); if (user.value && !busy.value && !editor.value && !document.hidden && ['models', 'admin'].includes(view.value)) void loadView() }, 6000)
+})
 // 集中响应 API 层报告的会话失效事件。
 onMounted(() => window.addEventListener('stockai-auth-required', sessionExpired))
 // 卸载时解除事件与轮询，并结束等待中的确认。

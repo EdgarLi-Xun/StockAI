@@ -299,15 +299,19 @@ async function loadIndex() {
     if (current()) error.value = e.message
   }
 }
+// 模型探测可能卡在未启动的本机服务上，不把它算进首屏就绪。
+function refreshModelStatus() {
+  void api('/model/health').then(value => { model.value = value }).catch(() => {})
+}
 // 按公网身份或本地令牌完成引导，并分别处理模型与设置加载失败。
 async function initialize() {
   try {
     if (props.publicMode) {
       role.value = props.publicUser?.role || 'user'; requiresLogin.value = false
-      const result = await Promise.allSettled([refreshBase(), api('/model/health'), api('/settings')])
+      refreshModelStatus()
+      const result = await Promise.allSettled([refreshBase(), api('/settings')])
       if (result[0].status === 'rejected') throw result[0].reason
-      if (result[1].status === 'fulfilled') model.value = result[1].value
-      if (result[2].status === 'fulfilled') config.value = result[2].value.settings
+      if (result[1].status === 'fulfilled') config.value = result[1].value.settings
       if (page.value === 'settings') page.value = 'dashboard'
       ready.value = true; loading.value = false; await loadPage(); await openRouteContext(); return
     }
@@ -315,10 +319,10 @@ async function initialize() {
     if (s.requires_login && !sessionStorage.getItem('stockai-token')) { requiresLogin.value = true; return }
     if (s.token) { setToken(s.token); role.value = s.role }
     else role.value = sessionStorage.getItem('stockai-role') || 'reader'
-    const result = await Promise.allSettled([refreshBase(), api('/model/health'), api('/settings')])
+    refreshModelStatus()
+    const result = await Promise.allSettled([refreshBase(), api('/settings')])
     if (result[0].status === 'rejected') { requiresLogin.value = true; throw result[0].reason }
-    if (result[1].status === 'fulfilled') model.value = result[1].value
-    if (result[2].status === 'fulfilled') { config.value = result[2].value.settings; runtime.value = result[2].value }
+    if (result[1].status === 'fulfilled') { config.value = result[1].value.settings; runtime.value = result[1].value }
     ready.value = true
     loading.value = false
     await loadPage()

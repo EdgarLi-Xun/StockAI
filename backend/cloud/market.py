@@ -44,16 +44,20 @@ def _instruments(store,ids):
     return found
 
 
-# 一次取回多只证券各自最近的日 K，避免列表为每只证券单独查询。
+# 一次取回多只证券各自最近的日 K。按证券走时间索引，避免对全部历史做窗口排序。
 def _recent_bars(store,ids,limit=2):
     if not ids:return {}
-    slots=",".join("?"*len(ids))
-    rows=store.query(f"SELECT * FROM (SELECT *, ROW_NUMBER() OVER (PARTITION BY instrument_id ORDER BY ts DESC) rn FROM bars WHERE timeframe='1d' AND instrument_id IN ({slots})) WHERE rn<=? ORDER BY instrument_id, ts",(*ids,limit))
     grouped={}
-    for row in rows:
-        row.pop("rn",None)
-        row["metadata"]=json.loads(row.pop("metadata_json"))
-        grouped.setdefault(row["instrument_id"],[]).append(row)
+    with store.tx() as c:
+        for ident in sorted(set(ids)):
+            rows=c.execute("SELECT * FROM bars WHERE instrument_id=? AND timeframe='1d' ORDER BY ts DESC LIMIT ?",(ident,limit)).fetchall()
+            parsed=[]
+            for row in reversed(rows):
+                item=dict(row)
+                item["metadata"]=json.loads(item.pop("metadata_json"))
+                parsed.append(item)
+            if parsed:
+                grouped[ident]=parsed
     return grouped
 
 

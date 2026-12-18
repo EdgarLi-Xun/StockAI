@@ -25,6 +25,8 @@ def parent_released(pid,timeout_ms=120000):
 
 
 def forward(home,arguments,client_only=False):
+    history=home/('client-state/upgrades/history.jsonl' if client_only else 'control/upgrades/history.jsonl')
+    if not history.is_file():return False
     if not (home/('client-state/secrets/keys.json' if client_only else 'secrets/keys.json')).is_file():return False
     from backend.upgrades.cli import manager
     from backend.upgrades.runner import Runner

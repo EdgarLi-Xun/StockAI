@@ -2,6 +2,7 @@
 """Durable erasure authority, deliberately stored outside the backup/restore tree."""
 from __future__ import annotations
 
+import hashlib
 import hmac
 import json
 import os
@@ -20,6 +21,8 @@ from .store import json_text,stamp
 
 # 同一进程内先按锁文件排队，避免 Windows msvcrt 把线程竞争误判成第二个服务。
 _LOCKS={};_LOCKS_GUARD=threading.Lock()
+# 注销账本在文件指纹未变时复用上一次完整验签结果，避免同一次启动连读两遍。
+_JOURNAL_VERIFIED={};_JOURNAL_VERIFIED_GUARD=threading.Lock()
 
 
 # 通过操作系统文件锁保证服务与离线维护操作互斥。
@@ -114,29 +117,68 @@ class ErasureJournal:
         value["signature"]=self.keys.sign(json_text(value))
         atomic_private(self.head,json_text(value).encode())
 
+    def _key_fingerprint(self):
+        return tuple((version,hashlib.sha256(material).digest()) for version,material in sorted(self.keys.keys.items()))
+
+    def _fingerprint(self):
+        st=self.path.stat()
+        return (self.store.site_id,self._key_fingerprint(),self.head.read_bytes(),st.st_mtime_ns,st.st_size)
+
+    def _cached_rows(self,token):
+        if token is None:
+            return None
+        with _JOURNAL_VERIFIED_GUARD:
+            cached=_JOURNAL_VERIFIED.get(str(self.path.resolve()))
+        if not cached or cached[0]!=token:
+            return None
+        return [dict(row) for row in cached[1]]
+
+    def _store_rows(self,token,rows):
+        if token is None:
+            return [dict(row) for row in rows]
+        snapshot=[dict(row) for row in rows]
+        with _JOURNAL_VERIFIED_GUARD:
+            _JOURNAL_VERIFIED[str(self.path.resolve())]=(token,[dict(row) for row in snapshot])
+        return [dict(row) for row in snapshot]
+
     # 逐项校验签名、序号和哈希链，检测破坏或回退。
     def verify(self):
-        if not self.path.is_file() or not self.head.is_file():
-            raise RuntimeError("独立注销权威记录缺失；拒绝启动或恢复，不能从旧备份重建")
-        head=json.loads(self.head.read_text(encoding="utf-8"));signature=head.pop("signature")
-        if head["site_id"]!=self.store.site_id or not hmac.compare_digest(signature,self.keys.sign(json_text(head),head["key_version"])):
-            raise RuntimeError("注销记录的站点或签名校验失败")
-        previous="";seq=0;anchor=head["seq"]==0 and head["chain"]==""
-        with self.tx() as c:
-            rows=[dict(r) for r in c.execute("SELECT * FROM events ORDER BY seq")]
-        for r in rows:
-            seq+=1
-            payload=[self.store.site_id,r["seq"],r["user_id"],r["ts"],r["previous"]]
-            if r["seq"]!=seq or r["previous"]!=previous or not hmac.compare_digest(r["signature"],self.keys.sign(json_text(payload),r["key_version"])):
-                raise RuntimeError("注销记录不连续或签名无效")
-            previous=r["signature"]
-            if seq==head["seq"] and previous==head["chain"]:
-                anchor=True
-        if seq<head["seq"] or not anchor:
-            raise RuntimeError("注销记录被回退或缺失，拒绝恢复")
-        if seq>head["seq"]:
-            self._head(seq,previous)  # 处理账本已同步落盘、但独立锚点尚未发布时发生的中断。
-        return rows
+        with self.lock:
+            if not self.path.is_file() or not self.head.is_file():
+                raise RuntimeError("独立注销权威记录缺失；拒绝启动或恢复，不能从旧备份重建")
+            try:
+                token=self._fingerprint()
+            except OSError:
+                token=None
+            cached=self._cached_rows(token)
+            if cached is not None:
+                return cached
+            head=json.loads(self.head.read_text(encoding="utf-8"));signature=head.pop("signature")
+            if head["site_id"]!=self.store.site_id or not hmac.compare_digest(signature,self.keys.sign(json_text(head),head["key_version"])):
+                raise RuntimeError("注销记录的站点或签名校验失败")
+            previous="";seq=0;anchor=head["seq"]==0 and head["chain"]==""
+            with self.tx() as c:
+                rows=[dict(r) for r in c.execute("SELECT * FROM events ORDER BY seq")]
+            for r in rows:
+                seq+=1
+                payload=[self.store.site_id,r["seq"],r["user_id"],r["ts"],r["previous"]]
+                if r["seq"]!=seq or r["previous"]!=previous or not hmac.compare_digest(r["signature"],self.keys.sign(json_text(payload),r["key_version"])):
+                    raise RuntimeError("注销记录不连续或签名无效")
+                previous=r["signature"]
+                if seq==head["seq"] and previous==head["chain"]:
+                    anchor=True
+            if seq<head["seq"] or not anchor:
+                raise RuntimeError("注销记录被回退或缺失，拒绝恢复")
+            rewritten=False
+            if seq>head["seq"]:
+                self._head(seq,previous)  # 处理账本已同步落盘、但独立锚点尚未发布时发生的中断。
+                rewritten=True
+            if rewritten:
+                try:
+                    token=self._fingerprint()
+                except OSError:
+                    token=None
+            return self._store_rows(token,rows)
 
     # 在权威删除账本追加账号删除记录，并更新签名锚点。
     def append(self,uid):

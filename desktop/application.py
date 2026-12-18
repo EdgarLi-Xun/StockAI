@@ -120,7 +120,11 @@ def main():
     if not args.remote_url:configure_home(home)
     if not args.self_test and not args.smoke_test and not keep_source_process(args.no_forward):
         from desktop.upgrade import forward
-        if forward(home,sys.argv[1:],client_only=bool(args.remote_url)):return
+        from desktop.host import startup_profile
+        forward_started=time.perf_counter()
+        handed=forward(home,sys.argv[1:],client_only=bool(args.remote_url))
+        startup_profile(home,'forward',forward_started)
+        if handed:return
     log=(home/'desktop.log').open('a',encoding='utf-8',buffering=1)
     if sys.stdout is None:sys.stdout=log
     if sys.stderr is None:sys.stderr=log
@@ -155,7 +159,14 @@ def running_version_is_older(current,target):
     except ValueError:return False
 
 
+BOOT_HTML="""<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8"><title>StockAI</title><style>
+html,body{height:100%;margin:0;background:#101418;color:#e8edf2;font:15px/1.5 "Segoe UI","Microsoft YaHei",sans-serif}
+main{min-height:100%;display:flex;align-items:center;justify-content:center}p{margin:0}
+</style></head><body><main><p>正在启动本机研究空间…</p></main></body></html>"""
+
+
 def launch(home,args):
+    qt_started=time.perf_counter()
     from PySide6.QtCore import QTimer,QUrl
     from PySide6.QtGui import QAction,QDesktopServices,QIcon
     from PySide6.QtNetwork import QLocalServer,QLocalSocket
@@ -164,7 +175,7 @@ def launch(home,args):
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from backend.config import ROOT
     from backend.cloud import VERSION
-    from desktop.host import Host,instance_id,prepare_page_cache
+    from desktop.host import Host,instance_id,prepare_page_cache,startup_profile
     app=QApplication(sys.argv[:1]);app.setApplicationName('StockAI');app.setOrganizationName('StockAI')
     app.setQuitOnLastWindowClosed(False)
     icon=QIcon(str(ROOT/'frontend/dist-public/favicon.svg'));app.setWindowIcon(icon)
@@ -182,11 +193,11 @@ def launch(home,args):
             write_result(args.result,{'passed':True,'existing_instance':True});return
     QLocalServer.removeServer(name);ipc=QLocalServer()
     if not ipc.listen(name):raise RuntimeError('无法建立本机单实例通信')
+    host=Host(home,args.port,background=not args.smoke_test);host.start()
     window=QMainWindow();window.setWindowTitle('StockAI '+VERSION+' · 个人研究终端');window.resize(1440,940);window.setMinimumSize(960,650)
     view=QWebEngineView(window);window.setCentralWidget(view)
     profile=QWebEngineProfile('StockAI-Desktop',window)
     profile.setPersistentStoragePath(str(home/'desktop-profile'));prepare_page_cache(profile,home/'desktop-cache')
-    host=Host(home,args.port,background=not args.smoke_test)
     from desktop.links import open_blank_target
     class Page(QWebEnginePage):
         def acceptNavigationRequest(self,url,kind,main_frame):
@@ -256,35 +267,48 @@ def launch(home,args):
             path=Path(name);item.setDownloadDirectory(str(path.parent));item.setDownloadFileName(path.name);item.accept()
         else:item.cancel()
     profile.downloadRequested.connect(download)
+    startup_profile(home,'qt_init',qt_started)
     start_hidden=bool((args.tray or args.web) and not args.smoke_test and QSystemTrayIcon.isSystemTrayAvailable())
     window.statusBar().showMessage('正在启动本机研究空间…')
+    view.setHtml(BOOT_HTML)
     if not start_hidden:
         window.show();app.processEvents()
-    host.start();host.wait(process_events=app.processEvents)
-    from backend.upgrades.cli import manager as upgrade_manager
-    upgrade_manager_instance=upgrade_manager('desktop',str(home))
-    def upgrade_handoff():
-        try:tx=upgrade_manager_instance.current()
-        except Exception:return
-        if not tx or quitting['value']:return
-        if tx['status']=='exit_requested':
-            from desktop.upgrade import handoff
-            handoff(home,tx);quit_all();return
-        target=tx.get('actual_version') or tx.get('target_version')
-        if tx['status']=='succeeded' and not keep_source_process(args.no_forward) and running_version_is_older(VERSION,target):quit_all()
-    upgrade_timer=QTimer(window);upgrade_timer.timeout.connect(upgrade_handoff);upgrade_timer.start(1500)
-    window.statusBar().showMessage('Web 版：'+host.url+' · 桌面和浏览器共享数据 · 关闭窗口后驻留托盘')
-    (home/'running.json').write_text(json.dumps({'url':host.url,'pid':os.getpid(),'version':VERSION,'instance':instance_id(home)}),encoding='utf-8')
+    wait_started=time.perf_counter()
+    host.wait(process_events=app.processEvents)
     outcome={'passed':False,'desktop_loaded':False,'web_url':host.url,'version':VERSION}
-    def loaded(ok):
-        if not args.smoke_test:return
-        outcome['desktop_loaded']=ok;outcome['passed']=bool(ok and host.ready())
-        QTimer.singleShot(2500,quit_all)
-    view.loadFinished.connect(loaded);view.setUrl(QUrl(host.url))
-    if args.web:browser();window.hide()
-    elif start_hidden:window.hide()
-    if args.smoke_test:QTimer.singleShot(45000,quit_all)
-    try:app.exec()
+    if not quitting['value']:
+        startup_profile(home,'host_ready',wait_started)
+        upgrade_manager_instance=None
+        if host.server is not None:
+            try:upgrade_manager_instance=host.server.config.app.state.runtime.upgrades
+            except AttributeError:upgrade_manager_instance=None
+        def upgrade_handoff():
+            try:tx=upgrade_manager_instance.current()
+            except Exception:return
+            if not tx or quitting['value']:return
+            if tx['status']=='exit_requested':
+                from desktop.upgrade import handoff
+                handoff(home,tx);quit_all();return
+            target=tx.get('actual_version') or tx.get('target_version')
+            if tx['status']=='succeeded' and not keep_source_process(args.no_forward) and running_version_is_older(VERSION,target):quit_all()
+        upgrade_timer=QTimer(window);upgrade_timer.timeout.connect(upgrade_handoff);upgrade_timer.start(1500)
+        window.statusBar().showMessage('Web 版：'+host.url+' · 桌面和浏览器共享数据 · 关闭窗口后驻留托盘')
+        (home/'running.json').write_text(json.dumps({'url':host.url,'pid':os.getpid(),'version':VERSION,'instance':instance_id(home)}),encoding='utf-8')
+        load_mark={'t':time.perf_counter()}
+        def loaded(ok):
+            url=view.url()
+            if url.host()!='127.0.0.1' or url.port()!=host.port:return
+            startup_profile(home,'first_load',load_mark['t'])
+            if not args.smoke_test:return
+            outcome['desktop_loaded']=ok;outcome['passed']=bool(ok and host.ready())
+            QTimer.singleShot(2500,quit_all)
+        view.loadFinished.connect(loaded)
+        load_mark['t']=time.perf_counter();view.setUrl(QUrl(host.url))
+        if args.web:browser();window.hide()
+        elif start_hidden:window.hide()
+        if args.smoke_test:QTimer.singleShot(45000,quit_all)
+    try:
+        if not quitting['value']:app.exec()
     finally:
         host.close();tray.hide();ipc.close();page.deleteLater();view.setPage(None)
         write_result(args.result,outcome)

@@ -728,8 +728,8 @@ def _match_spot(row: dict, by_key: dict) -> dict | None:
     return item
 
 
-def _store_spots(rows: list[dict], by_key: dict, fetched: str) -> int:
-    updated = 0
+def _collect_spots(rows: list[dict], by_key: dict, fetched: str) -> list[tuple[str, dict]]:
+    found: list[tuple[str, dict]] = []
     us_rows: dict[str, list[dict]] = {}
     for row in rows:
         item = _match_spot(row, by_key)
@@ -738,23 +738,39 @@ def _store_spots(rows: list[dict], by_key: dict, fetched: str) -> int:
         if item["market"] == "US":
             us_rows.setdefault(item["id"], []).append(row)
             continue
-        if _store_spot(item, row, fetched):
-            updated += 1
+        payload = _quote_payload(item, row, fetched)
+        if payload:
+            found.append((item["id"], payload))
     for ident, choices in us_rows.items():
         item = next(value for value in by_key.values() if value["id"] == ident)
         chosen = _prefer_us(choices, item)
-        if chosen and _store_spot(item, chosen, fetched):
-            updated += 1
-    return updated
+        payload = _quote_payload(item, chosen, fetched) if chosen else None
+        if payload:
+            found.append((item["id"], payload))
+    return found
 
 
-def _store_spot(item: dict, row: dict, fetched: str) -> bool:
+def _write_quotes(rows: list[tuple[str, dict]]) -> None:
+    if not rows:
+        return
+    with db.connection() as c:
+        for ident, payload in rows:
+            c.execute("INSERT INTO market_quotes VALUES(?,?) ON CONFLICT(instrument_id) DO UPDATE SET payload_json=excluded.payload_json", (ident, db.dumps(payload)))
+
+
+def _store_spots(rows: list[dict], by_key: dict, fetched: str) -> int:
+    found = _collect_spots(rows, by_key, fetched)
+    _write_quotes(found)
+    return len(found)
+
+
+def _quote_payload(item: dict, row: dict, fetched: str) -> dict | None:
     try:
         price = float(row.get("f2"))
     except (TypeError, ValueError):
-        return False
+        return None
     if not math.isfinite(price) or price <= 0 or str(row.get("f12") or "").lstrip("0") != item["symbol"].lstrip("0"):
-        return False
+        return None
     try:
         prev = float(row.get("f18"))
         if not math.isfinite(prev) or prev <= 0:
@@ -790,7 +806,14 @@ def _store_spot(item: dict, row: dict, fetched: str) -> bool:
         "currency": currency, "unit": unit, "kind": "spot", "status": "success",
         "timestamp_basis": "提供方最新价时点" if provider_time else "采集时刻，提供方未返回逐笔时间",
     }
-    db.execute("INSERT INTO market_quotes VALUES(?,?) ON CONFLICT(instrument_id) DO UPDATE SET payload_json=excluded.payload_json", (item["id"], db.dumps(payload)))
+    return payload
+
+
+def _store_spot(item: dict, row: dict, fetched: str) -> bool:
+    payload = _quote_payload(item, row, fetched)
+    if not payload:
+        return False
+    _write_quotes([(item["id"], payload)])
     return True
 
 
@@ -841,16 +864,19 @@ def _read_fund(item: dict, requests) -> dict | str:
     return {"price": price, "prev_close": prev, "change_pct": change, "quote_time": quote_time, "estimated": bool(estimate)}
 
 
-def _save_fund(item: dict, value: dict, fetched: str) -> None:
+def _fund_payload(item: dict, value: dict, fetched: str) -> dict:
     quote_time = value.get("quote_time") or fetched
-    payload = {
+    return {
         "id": item["id"], "price": value["price"], "prev_close": value.get("prev_close"), "change_pct": value.get("change_pct"),
         "quote_time": quote_time, "fetched_at": fetched, "source": "东方财富基金估值" if value.get("estimated") else "东方财富基金净值",
         "source_url": f"https://fund.eastmoney.com/{item['symbol']}.html", "currency": "CNY", "unit": "元/份",
         "kind": "spot", "status": "success",
         "timestamp_basis": "盘中估算时点" if value.get("estimated") else "最近公布净值日期",
     }
-    db.execute("INSERT INTO market_quotes VALUES(?,?) ON CONFLICT(instrument_id) DO UPDATE SET payload_json=excluded.payload_json", (item["id"], db.dumps(payload)))
+
+
+def _save_fund(item: dict, value: dict, fetched: str) -> None:
+    _write_quotes([(item["id"], _fund_payload(item, value, fetched))])
 
 
 # 每轮刷新自选和总览指数的最新价。失败时保留上一笔，不改日 K。
@@ -867,11 +893,11 @@ def sync_spots() -> dict:
             if secid not in seen:
                 seen.add(secid)
                 secids.append(secid)
-    updated, errors, fetched = 0, [], timestamp()
+    pending, errors, fetched = [], [], timestamp()
     for start in range(0, len(secids), 40):
         chunk = secids[start:start + 40]
         try:
-            updated += _store_spots(fetch_spots(chunk), by_key, fetched)
+            pending.extend(_collect_spots(fetch_spots(chunk), by_key, fetched))
         except Exception as exc:
             errors.append(str(exc)[:200])
     if funds:
@@ -882,7 +908,8 @@ def sync_spots() -> dict:
             if isinstance(value, str):
                 errors.append(value)
             else:
-                _save_fund(item, value, fetched)
-                updated += 1
+                pending.append((item["id"], _fund_payload(item, value, fetched)))
+    _write_quotes(pending)
+    updated = len(pending)
     status = "success" if updated and not errors else "partial" if updated else "unavailable" if errors else "success"
     return {"status": status, "updated": updated, "errors": errors}

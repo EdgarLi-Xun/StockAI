@@ -697,4 +697,10 @@ def create_app(cfg=None):
     return app
 
 
-app=create_app()
+def __getattr__(name):
+    """供 uvicorn backend.public_app:app 使用；普通 import create_app 不会提前装配。"""
+    if name!="app":
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value=create_app()
+    globals()["app"]=value
+    return value
