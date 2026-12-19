@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"time"
@@ -153,6 +154,9 @@ func StartRuntime(ctx context.Context, cfg Config) (*Runtime, error) {
 	if cfg.Background {
 		sched.Start()
 	}
+
+	// Reclaim one-time SQLite DDL/schema initialization heap so idle resident memory stays lean.
+	debug.FreeOSMemory()
 
 	cleanupLock = false
 	return &Runtime{

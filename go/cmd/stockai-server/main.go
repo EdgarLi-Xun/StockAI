@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -22,6 +23,11 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		runHealthcheck(os.Args[2:])
+		return
+	}
+
 	// Support direct offline cloud maintenance CLI subcommands:
 	// stockai-server init|create-admin|status|backup|restore|rotate-key [...]
 	if len(os.Args) > 1 && isCloudSubcommand(os.Args[1]) {
@@ -143,6 +149,38 @@ func isCloudSubcommand(s string) bool {
 		return true
 	}
 	return false
+}
+
+func runHealthcheck(argv []string) {
+	fs := flag.NewFlagSet("healthcheck", flag.ExitOnError)
+	host := fs.String("host", "127.0.0.1", "探测主机")
+	port := fs.Int("port", 8766, "探测端口")
+	path := fs.String("path", "/api/health", "健康检查路径")
+	timeout := fs.Duration("timeout", 3*time.Second, "请求超时")
+	_ = fs.Parse(argv)
+
+	target := fmt.Sprintf("http://%s:%d%s", *host, *port, *path)
+	req, err := http.NewRequest(http.MethodGet, target, nil)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if pub := strings.TrimSpace(os.Getenv("STOCKAI_PUBLIC_URL")); pub != "" {
+		if u, err := url.Parse(pub); err == nil && u.Host != "" {
+			req.Host = u.Host
+		}
+	}
+	client := &http.Client{Timeout: *timeout}
+	resp, err := client.Do(req)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		fmt.Fprintf(os.Stderr, "healthcheck unexpected status: %d\n", resp.StatusCode)
+		os.Exit(1)
+	}
 }
 
 func promptAdminPassword() (string, error) {

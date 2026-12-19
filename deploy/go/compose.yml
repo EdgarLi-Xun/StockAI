@@ -1,0 +1,75 @@
+# Go 精简公网与同步 Hub 容器编排（零 Python/gcc/外部 age 依赖，兼容既有数据卷与环境变量）。
+name: stockai-go
+
+services:
+  app:
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: deploy/go/Dockerfile.server
+    image: stockai-go-server:3.2.30
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 16m
+    env_file: ${STOCKAI_ENV_FILE:-../cloud/.env}
+    environment:
+      STOCKAI_CLOUD_DATA_DIR: /var/lib/stockai/live
+      STOCKAI_ERASURE_DIR: /var/lib/stockai-erasures
+      STOCKAI_MASTER_KEY_FILE: /run/stockai/keys.json
+    volumes:
+      - research:/var/lib/stockai
+      - erasures:/var/lib/stockai-erasures
+      - credentials:/run/stockai
+    expose: ["8766"]
+    networks: [private]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:mode=1777,size=128M"]
+
+  caddy:
+    platform: linux/amd64
+    image: caddy:2.11.7-alpine@sha256:04913b1da43339a40ad1ea87827d70a576ac5aa6cf674c6e24fdca675887533a
+    restart: unless-stopped
+    env_file: ${STOCKAI_ENV_FILE:-../cloud/.env}
+    depends_on: [app]
+    ports: ["80:80", "443:443", "443:443/udp"]
+    volumes:
+      - ../cloud/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [private]
+
+  hub:
+    profiles: ["hub"]
+    platform: linux/amd64
+    build:
+      context: ../..
+      dockerfile: deploy/go/Dockerfile.hub
+    image: stockai-go-hub:3.2.30
+    restart: unless-stopped
+    init: true
+    env_file: ${STOCKAI_HUB_ENV_FILE:-../hub/.env}
+    environment:
+      STOCKAI_HUB_BEHIND_TLS_PROXY: "1"
+      STOCKAI_HUB_DATA_DIR: /var/lib/stockai-hub/live
+      STOCKAI_HUB_CONTROL_DIR: /var/lib/stockai-hub-control
+    volumes:
+      - hub_data:/var/lib/stockai-hub
+      - hub_control:/var/lib/stockai-hub-control
+    expose: ["8770"]
+    networks: [private]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: ["ALL"]
+    tmpfs: ["/tmp:mode=1777,size=128M"]
+
+volumes:
+  research:
+  erasures:
+  credentials:
+  caddy_data:
+  caddy_config:
+  hub_data:
+  hub_control:
+
+networks:
+  private:

@@ -1,0 +1,31 @@
+# 阶段一：零 CGO 静态编译 stockai-hub（内嵌 SQLite 3.54.1，零 Python/gcc 依赖）。
+FROM golang:1.26-alpine AS go-build
+WORKDIR /src/go
+COPY go/go.mod go/go.sum ./
+RUN go mod download
+COPY go/ ./
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+    go build -trimpath -ldflags="-s -w" -o /out/stockai-hub ./cmd/stockai-hub
+
+# 阶段二：精简运行镜像（非 root 10001:10001）。
+FROM alpine:3.21
+RUN apk add --no-cache ca-certificates tzdata \
+    && adduser -D -u 10001 stockai \
+    && mkdir -p /app /var/lib/stockai-hub/live /var/lib/stockai-hub-control \
+    && chown -R stockai:stockai /var/lib/stockai-hub /var/lib/stockai-hub-control
+
+ENV TZ=Asia/Shanghai \
+    STOCKAI_HUB_DATA_DIR=/var/lib/stockai-hub/live \
+    STOCKAI_HUB_CONTROL_DIR=/var/lib/stockai-hub-control
+
+WORKDIR /app
+COPY --from=go-build /out/stockai-hub /app/stockai-hub
+
+USER 10001:10001
+EXPOSE 8770
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s \
+    CMD ["/app/stockai-hub", "healthcheck", "--port", "8770"]
+
+ENTRYPOINT ["/app/stockai-hub"]
+CMD ["serve", "--host", "0.0.0.0", "--port", "8770"]

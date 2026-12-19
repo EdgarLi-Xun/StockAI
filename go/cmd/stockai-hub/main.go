@@ -21,7 +21,7 @@ import (
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "用法: stockai-hub <serve|create-user|disable-user|status> [flags]")
+		fmt.Fprintln(os.Stderr, "用法: stockai-hub <serve|create-user|disable-user|status|healthcheck> [flags]")
 		os.Exit(2)
 	}
 	action := os.Args[1]
@@ -31,6 +31,21 @@ func main() {
 	port := fs.Int("port", 8770, "监听端口")
 	passwordEnv := fs.String("password-env", "", "可选：从指定环境变量读取密码（非交互场景）")
 	_ = fs.Parse(os.Args[2:])
+
+	if action == "healthcheck" {
+		client := &http.Client{Timeout: 3 * time.Second}
+		resp, err := client.Get(fmt.Sprintf("http://%s:%d/v1/health", *host, *port))
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			fmt.Fprintf(os.Stderr, "hub healthcheck unexpected status: %d\n", resp.StatusCode)
+			os.Exit(1)
+		}
+		return
+	}
 
 	cfg := hub.ConfigFromEnv()
 	lockPath := filepath.Join(cfg.ControlDir, "service.lock")

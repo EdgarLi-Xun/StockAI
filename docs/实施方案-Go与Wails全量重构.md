@@ -7,7 +7,7 @@
 | 目标形态 | Go 后端（Desktop + Public/Cloud + Local + Hub 全量迁入）+ Wails v2 Windows 桌面壳 + 既有 Vue 3 前端 |
 | 采集边界 | Go 原生实现主力公开 HTTP/JSON/PDF 数据源；强反爬或依赖 AKShare / `py_mini_racer` 的动作通过 JSON 子进程协议回退到可插拔 Python worker |
 | 开发分支 | 直接在 `main` 分支按里程碑增量推进；旧 Python 实现在全量对等验收通过前保持可用且不删除 |
-| 当前状态 | 已确认方案，启动 M0（环境与基线） |
+| 当前状态 | M0–M6 全部里程碑已完成并输出 [验收报告-Go与Wails全量重构.md](验收报告-Go与Wails全量重构.md)，待人工安装试用确认后决定旧 Python 代码去留 |
 
 ---
 
@@ -157,4 +157,4 @@ go/
 | M3：`collectors` | 已完成 | 已完成 `internal/collectors`（`normalize.go` 含内嵌 `tzdata` A/港/美股时区转换与 OHLCV 校验、`native.go` 纯 Go 主力公开源与 `dslipak/pdf` 前两页文本抽取、`spots.go` 东财批量最新价/美股择优/场外基金估值、`dispatcher.go` 原生与可插拔 Python worker 超时隔离调度、`service.go` 并发编排）；全离线 `httptest` 与双模式子进程回归测试全部通过 |
 | M4：`stockai-cloud` + `stockai-local` | 已完成 | **M4a**：`internal/ai`、`internal/local`（49 路由）。**M4b**：`internal/sync`、`internal/upgrades`、`ErasureJournal`、`ResearchControl`、原生 `filippo.io/age` 加密备份恢复与 SMTP 队列。**M4c**：`internal/cloud` 全部 **166 条公网/桌面 HTTP 路由**（认证/CSRF/Origin/LAN 守卫、模型凭据、自选/行情、报告/模拟/回测、研究工作台/提醒/判断日志/实验/助手、同步与升级接口）、CPU/AI 拆槽并发任务调度器及 `cmd/stockai-server`（`--mode local/cloud/--desktop` + 离线 CLI `init`/`create-admin`/`status`/`backup`/`restore`/`rotate-key`）。全量 `go vet` 零告警、10 个 Go 包全通、20 并发用户压测（20 并发回测实验 + WAL 读写）`328.8 ms` 零错误完成；完整 215 路由静态单二进制体积 Windows `14.39 MB` / Linux `14.20 MB` |
 | M5：`stockai-desktop` + 前端优化 | 已完成 | **前端优化**：`PublicApp.vue`/`App.vue` 异步拆包（`CoreApp`/`AppearanceSettings`/`MailSettings`/`IdeaPool`/`IdeaReview`/`SecurityWorkbench`）与 Vite `manualChunks`（`echarts-vendor`/`vue-vendor`/`icons-vendor`），`PublicApp` 首屏 JS 由 `245.8 KB` 降至 **`65.3 KB`**（-73.4%，gzip `22.07 KB`），`loginCredentials.ts` 兼容 Wails 原生凭据桥接；`npm run build`、`npm run build:public` 与全部 **111 项** `tests/frontend-*.test.mjs` 通过。**Wails v2 桌面端**：完成 `internal/desktop`（工作区自举+原生 `age` 密钥、纯 Go `advapi32` 凭据管理器、Windows Named Pipe 单实例、纯 Go 零 CGO 系统托盘、HKCU 开机自启、外链校验、远程站点模式与升级交接）与 `cmd/stockai-desktop`（Wails v2 `v2.17.3` WebView2 内嵌 `internal/cloud` 166 路由回环服务与进程内桥接）；全部 11 个 Go 包测试通过，`StockAI-desktop.exe` 单文件 GUI 二进制实测 **`18.62 MB`**，`--smoke-test` 全程冷启动+健康检查+优雅退出 **`1.09 s`** |
-| M6：打包与全面验收 | 待开始 | — |
+| M6：打包与全面验收 | 已完成 | 已新增 [scripts/build-go-windows.ps1](../scripts/build-go-windows.ps1)、[scripts/build-go-linux.ps1](../scripts/build-go-linux.ps1)、[deploy/go/](../deploy/go/) 容器编排及 `healthcheck` 子命令，并完成启动期临时堆回收优化（`debug.FreeOSMemory()`）。实测 `StockAI-3.2.30-Setup.exe` 安装包 **`8.06 MiB`**（对比 `v3.2.29` 的 `143.43 MiB` 下降 **94.4%**），解压目录 **`40` 文件 / `19.96 MiB`**（对比 `2,664` 文件 / `445.65 MiB` 下降 **95.5%**）；`StockAI.exe --tray` 冷启动 **`361 ms`**、常驻内存 **`31.09 MiB`**，`stockai-server` **`22.36 MiB`**，`stockai-hub` **`11.70 MiB`**；Linux 静态产物 `stockai-server` **`14.21 MiB`**、`stockai-hub` **`10.80 MiB`**；5,000 根 K 线回测 **`22.75 ms/op`**（23.7×）、20 并发压测 **`272.38 ms`** 零错误；Go 11 包与前端 111 项回归全通；详见 [验收报告-Go与Wails全量重构.md](验收报告-Go与Wails全量重构.md) |
