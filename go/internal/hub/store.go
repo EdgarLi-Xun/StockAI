@@ -23,7 +23,7 @@ import (
 )
 
 const (
-	Version       = "4.0.0"
+	Version       = "4.0.1"
 	MaxObject     = 32 * 1024 * 1024
 	DefaultQuota  = 1024 * 1024 * 1024
 )

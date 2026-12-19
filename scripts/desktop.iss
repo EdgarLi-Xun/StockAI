@@ -48,6 +48,10 @@ Name: autostart; Description: "登录 Windows 时在托盘自动启动（用于 
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "StockAI"; ValueData: """{app}\StockAI.exe"" --tray"; Flags: uninsdeletevalue; Tasks: autostart
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "StockAI"; Flags: dontcreatekey uninsdeletevalue
 
+[InstallDelete]
+Type: filesandordirs; Name: "{app}\_internal"
+Type: filesandordirs; Name: "{app}\frontend\dist-public\assets"
+
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 

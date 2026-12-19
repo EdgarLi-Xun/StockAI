@@ -1,5 +1,15 @@
 # 更新记录
 
+## [4.0.1] - 2026-12-19
+
+- Windows 安装脚本 `scripts/desktop.iss` 新增 `[InstallDelete]`，覆盖安装时自动清理旧版 PyInstaller 遗留的 `{app}\_internal` 目录与过期前端静态分片 `{app}\frontend\dist-public\assets`，保持 `%LOCALAPPDATA%\StockAI\workspace` 工作区不受影响。
+- GitHub Release 工作流 `.github/workflows/release.yml` 升级 `actions/checkout@v7`、`actions/setup-go@v7` 与 `actions/setup-node@v7`（原生 Node.js 24 运行时），消除 Node.js 20 弃用提示。
+
+### 发布说明
+
+- 发布 `StockAI-4.0.1-Setup.exe`（附 `.sha256` 与 `.build.json`）及 Linux amd64 静态二进制 `stockai-server-linux-amd64`、`stockai-hub-linux-amd64`（附 `.sha256` 与 `linux-amd64.build.json`）。
+- 沿用每用户安装路径 `%LOCALAPPDATA%\Programs\StockAI` 与原工作区 `%LOCALAPPDATA%\StockAI\workspace`。
+
 ## [4.0.0] - 2026-12-19
 
 - **Go + Wails v2 全量重构**：桌面端、公网多用户服务（166 路由）、本地兼容模式（49 路由）与独立同步 Hub（14 路由）全量迁入 Go 单静态二进制（`CGO_ENABLED=0`），内嵌 SQLite `3.54.1`（`modernc.org/sqlite`）与原生 `filippo.io/age` 加密，移除 Python、PySide6 / Qt6 WebEngine、pandas、V8 与外部 `age.exe` 依赖。
