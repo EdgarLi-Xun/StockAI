@@ -15,9 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-go@v5
         with:
-          python-version: '3.13'
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
 
       - uses: actions/setup-node@v4
         with:
@@ -28,47 +29,68 @@ jobs:
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
 
-      - name: Install checked age 1.3.2
+      - name: Build and test frontend
         shell: pwsh
         run: |
-          $zip = 'age-v1.3.2-windows-amd64.zip'
-          $expected = 'f48d8f8f9ebe903ab5027ed067652f2cc1db94bc206976430133b905dcd8e8c7'
-          Invoke-WebRequest -Uri "https://github.com/FiloSottile/age/releases/download/v1.3.2/$zip" -OutFile $zip
-          $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $zip).Hash.ToLower()
-          if ($actual -ne $expected) { throw "age 校验不一致：$actual" }
-          Expand-Archive -LiteralPath $zip -DestinationPath .tmp\age-src
-          New-Item -ItemType Directory -Force -Path .tmp\tools\age | Out-Null
-          Copy-Item -LiteralPath (Get-ChildItem -Recurse -Filter age.exe .tmp\age-src | Select-Object -First 1).FullName -Destination .tmp\tools\age\age.exe
-          Copy-Item -LiteralPath (Get-ChildItem -Recurse -Filter age-keygen.exe .tmp\age-src | Select-Object -First 1).FullName -Destination .tmp\tools\age\age-keygen.exe
+          npm --prefix frontend ci
+          if ($LASTEXITCODE -ne 0) { throw 'frontend npm ci 失败' }
+          node --test tests/frontend-*.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw '前端单元测试失败' }
+          npm --prefix frontend run build:public
+          if ($LASTEXITCODE -ne 0) { throw '公网前端构建失败' }
 
-      - name: Install build tools
+      - name: Verify Go backend
         shell: pwsh
         run: |
-          python -m venv .venv
-          .\.venv\Scripts\python.exe -m pip install --upgrade pip
-          .\.venv\Scripts\python.exe -m pip install -r requirements-exe.txt
-          npm ci --prefix frontend
+          $env:CGO_ENABLED = '0'
+          Push-Location go
+          try {
+            go vet ./...
+            if ($LASTEXITCODE -ne 0) { throw 'go vet 失败' }
+            go test -count=1 ./...
+            if ($LASTEXITCODE -ne 0) { throw 'go test 失败' }
+          } finally {
+            Pop-Location
+          }
 
-      - name: Package
+      - name: Package Windows installer and Linux binaries
         shell: pwsh
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-release.ps1
+        run: |
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-go-windows.ps1 -SkipFrontend -OutputDir dist
+          if ($LASTEXITCODE -ne 0) { throw 'Windows 安装包构建失败' }
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-go-linux.ps1 -OutputDir dist
+          if ($LASTEXITCODE -ne 0) { throw 'Linux 静态二进制交叉编译失败' }
+
+      - name: Smoke test staged desktop executable
+        shell: pwsh
+        run: |
+          $stage = (Resolve-Path 'dist\stage\StockAI').Path
+          $exe = Join-Path $stage 'StockAI.exe'
+          $smokeDir = Join-Path $env:RUNNER_TEMP 'stockai-smoke'
+          $smokeRes = Join-Path $env:RUNNER_TEMP 'stockai-smoke.json'
+          $proc = Start-Process -FilePath $exe -ArgumentList @('--smoke-test', '--data-dir', $smokeDir, '--result', $smokeRes) -WorkingDirectory $stage -Wait -PassThru
+          if ($proc.ExitCode -ne 0) { throw "StockAI.exe 冒烟测试失败（exit=$($proc.ExitCode)）" }
+          Get-Content -LiteralPath $smokeRes -Raw
 
       - name: Publish GitHub release
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $version = (.\.venv\Scripts\python.exe -X utf8 -c "import sys; sys.path.insert(0, '.'); from backend.cloud import VERSION; print(VERSION)").Trim()
+          $store = Get-Content -LiteralPath 'go/internal/cloud/store.go' -Raw -Encoding UTF8
+          if ($store -notmatch 'const\s+Version\s*=\s*"([^"]+)"') { throw '无法读取 go/internal/cloud/store.go 版本号' }
+          $version = $Matches[1]
           $tag = "v$version"
           $notes = "docs/RELEASE-$version.md"
           $assets = @(
             "dist/StockAI-$version-Setup.exe",
             "dist/StockAI-$version-Setup.exe.sha256",
             "dist/StockAI-$version-Setup.exe.build.json",
-            "dist/StockAI-$version-Public.zip",
-            "dist/StockAI-$version-Public.zip.sha256",
-            "dist/StockAI-$version-Hub.zip",
-            "dist/StockAI-$version-Hub.zip.sha256"
+            "dist/stockai-server-linux-amd64",
+            "dist/stockai-server-linux-amd64.sha256",
+            "dist/stockai-hub-linux-amd64",
+            "dist/stockai-hub-linux-amd64.sha256",
+            "dist/linux-amd64.build.json"
           )
           foreach ($path in $assets) {
             if (-not (Test-Path -LiteralPath $path)) { throw "缺少产物 $path" }

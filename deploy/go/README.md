@@ -1,6 +1,6 @@
 # StockAI Go 精简服务端与同步 Hub 部署说明
 
-本目录提供与 [deploy/cloud](../cloud) 和 [deploy/hub](../hub) 数据目录、环境变量、端口及密码学协议完全兼容的 Go 单二进制容器部署配置。
+本目录提供独立、零 Python 依赖的 Go 单二进制容器部署配置，与既有 `v3.2.x` 数据卷、环境变量、端口及密码学协议完全兼容（旧 Python 版部署配置已归档于 Git 标签 `archive/python-v3.2.30`）。
 
 ## 核心优势
 
@@ -13,7 +13,7 @@
 
 ### 1. 公网 Cloud 服务（默认）
 
-先按 [deploy/cloud/.env.example](../cloud/.env.example) 准备 `deploy/cloud/.env`，随后执行：
+先按 [.env.server.example](.env.server.example) 准备 `deploy/go/.env`，随后执行：
 
 ```bash
 docker compose -f deploy/go/compose.yml build app
@@ -23,7 +23,7 @@ docker compose -f deploy/go/compose.yml up -d app caddy
 
 ### 2. 同步 Hub 服务（`--profile hub`）
 
-先按 [deploy/hub/.env.example](../hub/.env.example) 准备 `deploy/hub/.env`，随后执行：
+先按 [.env.hub.example](.env.hub.example) 准备 `deploy/go/.env.hub`，随后执行：
 
 ```bash
 docker compose -f deploy/go/compose.yml --profile hub build hub

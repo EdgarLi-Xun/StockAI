@@ -4,7 +4,7 @@ import vue from '@vitejs/plugin-vue'
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { join, relative, resolve } from 'node:path'
-const version = /VERSION\s*=\s*"([^"]+)"/.exec(readFileSync(new URL('../backend/cloud/__init__.py', import.meta.url),'utf8'))![1]!
+const version = /const\s+Version\s*=\s*"([^"]+)"/.exec(readFileSync(new URL('../go/internal/cloud/store.go', import.meta.url),'utf8'))![1]!
 
 export default defineConfig(({ mode }) => ({
   plugins: [vue(),{

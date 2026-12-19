@@ -1,5 +1,17 @@
 # 更新记录
 
+## [4.0.0] - 2026-12-19
+
+- **Go + Wails v2 全量重构**：桌面端、公网多用户服务（166 路由）、本地兼容模式（49 路由）与独立同步 Hub（14 路由）全量迁入 Go 单静态二进制（`CGO_ENABLED=0`），内嵌 SQLite `3.54.1`（`modernc.org/sqlite`）与原生 `filippo.io/age` 加密，移除 Python、PySide6 / Qt6 WebEngine、pandas、V8 与外部 `age.exe` 依赖。
+- **体积、内存与启动优化**：Windows 安装包由 `143.43 MiB` 降至约 `8.06 MiB`（-94.4%），安装目录由 `445.65 MiB` / `2,664` 文件降至约 `19.96 MiB` / `40` 文件（-95.5%）；桌面后台冷启动约 `361 ms`，常驻工作集约 `31 MiB`；前端 `PublicApp` 首屏主包由 `245.8 KB` 降至 `65.3 KiB`（-73.4%）。
+- **并发与回测提速**：移除 Python GIL，拆分 CPU 计算池与 AI 推理池，SQLite 启用 WAL 并发读池 + 串行写连接池；5,000 根 K 线 9 路回测提速至 `22.75 ms/op`（23.7×），20 并发压测零错误。
+- **旧版无缝升级与归档**：补齐 `--upgrade-probe` 与 `--replace-instance` 协议兼容，`v3.2.x` 桌面工作区、密码学密钥、备份与凭据无缝继承；旧 Python 代码完整归档于 Git 标签 `archive/python-v3.2.30`。
+
+### 发布说明
+
+- 发布 `StockAI-4.0.0-Setup.exe`（附 `.sha256` 与 `.build.json`）及 Linux amd64 静态二进制 `stockai-server-linux-amd64`、`stockai-hub-linux-amd64`（附 `.sha256` 与 `linux-amd64.build.json`）。
+- 沿用每用户安装路径 `%LOCALAPPDATA%\Programs\StockAI` 与原工作区 `%LOCALAPPDATA%\StockAI\workspace`。
+
 ## [3.2.30] - 2026-12-18
 
 - 桌面启动时，本机服务与窗口同时准备。窗口先显示启动提示，服务就绪后再打开工作台。

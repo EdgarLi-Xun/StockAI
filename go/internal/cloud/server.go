@@ -120,7 +120,7 @@ func StartRuntime(ctx context.Context, cfg Config) (*Runtime, error) {
 			Architecture: runtime.GOARCH,
 			Form:         form,
 			Version:      Version,
-			Capabilities: map[string]int{"schema": 2, "api": 1, "sync": 1},
+			Capabilities: map[string]int{"schema": 3, "api": 1, "sync": 1},
 		},
 		OnMaintenance: func(enabled bool) error {
 			val := "0"

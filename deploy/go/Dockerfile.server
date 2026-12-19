@@ -1,6 +1,7 @@
 # 阶段一：构建公网与桌面共用的 Vue 3 静态工作台（含按需拆包）。
 FROM node:22-alpine AS frontend-build
 WORKDIR /src/frontend
+COPY go/internal/cloud/store.go /src/go/internal/cloud/store.go
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend/ ./

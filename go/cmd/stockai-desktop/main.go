@@ -35,6 +35,9 @@ func main() {
 		case "--upgrade-helper":
 			runUpgradeHelper(os.Args[2:])
 			return
+		case "--upgrade-probe":
+			runUpgradeProbe(os.Args[2:])
+			return
 		}
 	}
 
@@ -42,6 +45,7 @@ func main() {
 	trayOnly := flag.Bool("tray", false, "仅启动本机服务并驻留系统托盘（适合登录自启）")
 	dataDir := flag.String("data-dir", "", "指定独立工作区目录")
 	forceLocal := flag.Bool("local", false, "强制使用本机独立模式")
+	replaceInstance := flag.Bool("replace-instance", false, "升级切换后等待旧实例退出并接管单实例管道")
 	remoteURL := flag.String("remote-url", "", "仅连接指定 HTTPS 远程 Web，不启动本机后台")
 	remoteAccount := flag.String("remote-account", "", "远程站点账号配置名")
 	preferredPort := flag.Int("port", 8765, "首选本机端口，被占用时自动顺延")
@@ -110,15 +114,25 @@ func main() {
 			signalMsg = "open-web"
 		}
 		var already bool
-		singleInst, already, err = desktop.AcquireSingleInstance(pipeName, signalMsg, func(msg string) {
-			if msg == "open-web" && appInst != nil {
-				_ = appInst.OpenInBrowser()
-				return
+		attempts := 1
+		if *replaceInstance {
+			attempts = 75
+		}
+		for i := 0; i < attempts; i++ {
+			singleInst, already, err = desktop.AcquireSingleInstance(pipeName, signalMsg, func(msg string) {
+				if msg == "open-web" && appInst != nil {
+					_ = appInst.OpenInBrowser()
+					return
+				}
+				if appInst != nil {
+					appInst.ShowAndFocus()
+				}
+			})
+			if !already || i == attempts-1 {
+				break
 			}
-			if appInst != nil {
-				appInst.ShowAndFocus()
-			}
-		})
+			time.Sleep(200 * time.Millisecond)
+		}
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "单实例管道初始化警告:", err)
 		}
@@ -344,4 +358,32 @@ func runUpgradeHelper(argv []string) {
 		os.Exit(1)
 	}
 	fmt.Fprintf(os.Stderr, "升级交接已就绪: home=%s tx=%s confirmation=%s\n", *home, *txID, *confirm)
+}
+
+func runUpgradeProbe(argv []string) {
+	var configPath, resultPath, staticDir string
+	for i := 0; i < len(argv); i++ {
+		arg := argv[i]
+		switch {
+		case arg == "--result" && i+1 < len(argv):
+			resultPath = argv[i+1]
+			i++
+		case strings.HasPrefix(arg, "--result="):
+			resultPath = strings.TrimPrefix(arg, "--result=")
+		case arg == "--frontend-dir" && i+1 < len(argv):
+			staticDir = argv[i+1]
+			i++
+		case strings.HasPrefix(arg, "--frontend-dir="):
+			staticDir = strings.TrimPrefix(arg, "--frontend-dir=")
+		case !strings.HasPrefix(arg, "-") && configPath == "":
+			configPath = arg
+		}
+	}
+	if staticDir == "" {
+		staticDir = resolveResourcePath("frontend", "dist-public")
+	}
+	if _, err := cloud.RunUpgradeProbe(context.Background(), configPath, resultPath, staticDir); err != nil {
+		fmt.Fprintln(os.Stderr, "升级探针检查失败:", err)
+		os.Exit(1)
+	}
 }

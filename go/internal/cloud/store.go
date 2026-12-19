@@ -16,8 +16,8 @@ import (
 	"github.com/EdgarLi-Xun/StockAI/go/internal/db"
 )
 
-// Version matches backend/cloud/__init__.py VERSION.
-const Version = "3.2.30"
+// Version is the canonical StockAI Cloud / Desktop release version.
+const Version = "4.0.0"
 
 // StrategyVersion matches backend/config.py STRATEGY_VERSION.
 const StrategyVersion = "stockai-ma-rsi-vol/1.0"

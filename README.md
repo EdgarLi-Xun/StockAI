@@ -1,18 +1,18 @@
-> 当前正式版：**3.2.30**，见 [下载发行包](https://github.com/EdgarLi-Xun/StockAI/releases/tag/v3.2.30) 和 [更新记录](CHANGELOG.md)。桌面版是每用户安装包，同时保留本机 Web、独立 Hub/远程客户端、研究工作台、AI 助手、加密同步与受控升级。已发布的 3.2.2 仍是单文件 EXE。真实 NAS、跨机与生产签名更新源仍需目标环境验收。
+> 当前正式版：**4.0.0**（Go + Wails v2 全量重构版），见 [下载发行包](https://github.com/EdgarLi-Xun/StockAI/releases/tag/v4.0.0)、[更新记录](CHANGELOG.md) 与 [重构验收报告](docs/验收报告-Go与Wails全量重构.md)。桌面版是每用户精简安装包（约 `8 MiB`，复用系统 WebView2，零 Python/Qt/V8 依赖），与本机 Web 共用同一份后台与工作区；旧版 Python 代码已完整归档于 Git 标签 `archive/python-v3.2.30`。
 
 # StockAI
 
-股票与贵金属研究、AI 解释、模拟交易和历史回测工具。支持 Windows 桌面与浏览器共用一套本地数据，也提供可独立部署的公网多用户模式。
+股票与贵金属研究、AI 解释、模拟交易和历史回测工具。后端与桌面壳采用 **Go + Wails v2**（纯 Go 零 CGO，内嵌 SQLite `3.54.1` 与原生 `age` 加密），前端采用 **Vue 3 + TypeScript + ECharts**，支持 Windows 桌面与浏览器共用一套本地数据，也提供独立单二进制 Linux 公网多用户模式与同步 Hub。
 
-## Windows 桌面安装包（3.2.30）
+## Windows 桌面安装包（4.0.0）
 
-主交付为 **`StockAI-3.2.30-Setup.exe`**。运行安装包后从开始菜单打开 StockAI，菜单「打开 Web 版」连接同一份本机后台与数据；包含研究增强、项目助手、加密同步和受控升级。不需要另装 Python、Node.js 或部署 Linux，也不要求管理员权限。程序装在 `%LOCALAPPDATA%\Programs\StockAI`。[已发布的 3.2.2](https://github.com/EdgarLi-Xun/StockAI/releases/tag/v3.2.2) 仍是单文件 EXE，不会自动切换成安装版。
+主交付为 **`StockAI-4.0.0-Setup.exe`**（约 `8.06 MiB`）。运行安装包后从开始菜单打开 StockAI，托盘或菜单「打开 Web 版」连接同一份本机后台与数据；包含研究工作台、项目助手、加密同步和受控升级。不需要另装 Python、Node.js 或部署 Linux，也不要求管理员权限。程序装在 `%LOCALAPPDATA%\Programs\StockAI`。
 
-首次创建本机账号后即可使用。关闭窗口驻留托盘，选择「退出 StockAI」停止本机服务。数据保存在 `%LOCALAPPDATA%\StockAI\workspace`，安装、覆盖和卸载都不重置资料。3.2 操作与验证见 [使用说明](docs/使用说明-同步与升级.md) 和 [验收记录](docs/验收记录-同步与升级.md)；[3.1 EXE 历史验收](docs/Windows-EXE验收记录.md) 保留。下文保留原源码 ZIP 与独立公网部署方式。
+首次创建本机账号后即可使用；从旧版 `v3.2.x` 覆盖或应用内升级时，自动无损继承 `%LOCALAPPDATA%\StockAI\workspace` 全部研究数据、主密钥、备份身份与凭据。关闭窗口驻留托盘，选择「退出 StockAI」停止本机服务。
 
 **所有交易均为模拟；项目没有真实证券账户接入或实盘下单接口。**
 
-[下载当前正式版](https://github.com/EdgarLi-Xun/StockAI/releases/tag/v3.2.30) · [桌面版指南](docs/Windows-EXE使用说明.md) · [公网部署指南](deploy/cloud/README.md) · [更新记录](CHANGELOG.md)
+[下载当前正式版](https://github.com/EdgarLi-Xun/StockAI/releases/tag/v4.0.0) · [桌面版指南](docs/Windows-EXE使用说明.md) · [公网与 Hub 部署指南](deploy/go/README.md) · [打包说明](docs/打包说明.md) · [更新记录](CHANGELOG.md)
 
 ![StockAI 本地版研究总览](docs/screenshots/dashboard.jpg)
 
@@ -30,16 +30,16 @@
 
 ## 选择运行模式
 
-| | 单文件桌面版 | 独立 Web 研究站点 | 独立同步 Hub |
+| | Windows 桌面版 | 独立 Web 研究站点 | 独立同步 Hub |
 | --- | --- | --- | --- |
 | 适用场景 | 自己在电脑上研究，桌面与本机 Web 共用数据 | 在 Linux 服务器上供多个用户分别使用 | 为各研究端保存加密同步资料 |
-| 入口 | `StockAI-3.2.30-Setup.exe` | `backend.public_app:app`，由 Caddy 提供 HTTPS | `backend.hub`，独立域名和数据卷 |
+| 入口 | `StockAI-4.0.0-Setup.exe`（`go/cmd/stockai-desktop`） | `stockai-server --mode cloud`，由 Caddy 提供 HTTPS | `stockai-hub serve`，独立域名和数据卷 |
 | 默认地址 | `http://127.0.0.1:8765`，占用时顺延 | 配置的 HTTPS 域名，容器内部端口 8766 | 配置的 HTTPS 域名，容器内部端口 8770 |
 | 模型服务 | 个人模型配置，含本机 Ollama 与本机 OpenAI 兼容服务 | MiniMax、OpenAI 兼容 HTTPS 服务、服务器端 Ollama | 不运行模型或研究任务 |
 | 个人数据 | `%LOCALAPPDATA%\StockAI\workspace` | 独立研究数据卷，按用户隔离 | 密文业务对象和独立控制卷 |
-| 操作说明 | [桌面指南](docs/Windows-EXE使用说明.md) | [部署与迁移](deploy/cloud/README.md) | [Hub 部署](deploy/hub/README.md) |
+| 操作说明 | [桌面指南](docs/Windows-EXE使用说明.md) | [部署与迁移](deploy/go/README.md) | [Hub 部署](deploy/go/README.md) |
 
-当前研究工作台、桌面安装包、Web 和 Hub 版本为 **3.2.30**。原源码本地版仍保留 2.0.0 的入口与包元信息，数据目录与新桌面版独立。首次发布的 Windows 源码 ZIP 保留在 [v2.0.0 Release](https://github.com/EdgarLi-Xun/StockAI/releases/tag/v2.0.0)；下文的源码本地版安装步骤仅适用于该旧入口。两种模式不会自动迁移或混用数据。
+当前研究工作台、桌面安装包、服务端与 Hub 统一版本为 **4.0.0**；`stockai-server --mode local` 继续完整保留原本地模式 2.0.0 全部 49 条接口。旧 Python 实现与构建工具已完整归档于 Git 标签 `archive/python-v3.2.30`。
 
 ## 原源码本地版：Windows ZIP
 
@@ -146,45 +146,38 @@ npm --prefix frontend run build:public
 
 ## 测试与打包
 
-在完成源码安装后执行。开发依赖包含本地与公网模块的测试所需依赖：
+需要 **Go 1.24+**（当前使用 `1.26.0`）、**Node.js 22+** 与 Windows 打包所需的 **Inno Setup 6**：
 
 ```powershell
-.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-.\.venv\Scripts\python.exe -m pytest
+npm --prefix frontend ci
 node --test tests/frontend-*.test.mjs
 npm --prefix frontend run build
 npm --prefix frontend run build:public
-.\.venv\Scripts\python.exe scripts\package-exe.py --skip-build
-.\.venv\Scripts\python.exe scripts\package-cloud.py
-.\.venv\Scripts\python.exe scripts\package-hub.py
+
+$env:CGO_ENABLED = '0'
+Push-Location go; go vet ./...; go test -count=1 ./...; Pop-Location
+
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-go-windows.ps1 -SkipFrontend -OutputDir dist
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-go-linux.ps1 -OutputDir dist
 ```
 
-桌面安装包构建需按 `requirements-exe.txt` 准备 Windows 构建环境、Inno Setup 6 和已校验的 age 工具，详见 [桌面版构建说明](docs/Windows-EXE使用说明.md)。三种发行包也可以按 [打包说明](docs/打包说明.md) 用 `scripts/package-release.ps1` 一次生成。产物与各自 SHA256 文件输出到 `dist/`；安装包另附构建元数据，Public / Hub ZIP 包含逐文件哈希清单。原源码本地版 ZIP 仍可用 `scripts/package.ps1` 构建。发行包不包含本机数据库、报告归档、凭据、虚拟环境或依赖缓存。
-
-真实 age 加密往返测试需要额外提供 age / age-keygen；缺少工具时会明确跳过对应测试。测试使用隔离数据，不需要真实模型 Key，也不会以自动化测试结果冒充真实 SMTP、域名 TLS 或跨机器安装验收。验证记录见 [本地版验收](docs/ACCEPTANCE.md)、[公网版验收](docs/验收记录-公网多用户与模型接入.md) 和 [首发验证](docs/RELEASE-2.0.0.md)。
-
-开发流程另在隔离 Linux 容器中验证了 46 项公网专项，以及 20 用户 / 两个执行槽的受控任务处理，详见 [Linux 补充验证](docs/CLOUD-LINUX-VALIDATION.md)。
-
-## 数据与使用边界
-
-- 行情主要通过 AKShare 接入免费数据源；接口可能限流、延迟、停用或无法覆盖部分代码。页面展示数据来源、采集时间与缺口，项目不保证实时行情。
-- 上市、公告、交易规则与税费需要按具体产品核验。默认费率属于模拟假设，ETF 与股票费用分开处理。
-- 免费历史日线通常缺少逐日风险状态、涨跌停和公司行动证据。严格回测在证据不足时拒绝验证；非严格模式保留“未验证实验”标识。
-- 固定自选池有幸存者偏差；历史回测和 AI 解释不代表未来收益，不构成投资建议。
-- 本地服务默认只监听回环地址。局域网访问需显式开启并配置密码与允许网段，参阅 [LAN / 反向代理](docs/LAN.md)。
+详细打包步骤见 [打包说明](docs/打包说明.md)，容器部署见 [deploy/go/README.md](deploy/go/README.md)。
 
 ## 项目结构与文档
 
 ```text
-backend/          FastAPI、本地采集/研究/模拟交易/回测
-  cloud/          公网身份、个人空间、模型配置、队列与加密备份
-frontend/         Vue 3 + TypeScript + Vite + ECharts
-desktop/          PySide6 / Qt WebEngine 桌面壳
-config/           提示模板与示例配置
-deploy/cloud/     Docker Compose、Caddy 与公网运维说明
-scripts/          安装、启动管理、备份、预览与发行打包
-tests/            本地与公网隔离回归测试
-docs/             使用指南、需求、架构决策与验收记录
+go/
+  cmd/
+    stockai-desktop/   Wails v2 Windows 桌面主程序（内嵌本地 166 路由后端）
+    stockai-server/    统一服务端二进制（--mode cloud|local 及离线运维 CLI）
+    stockai-hub/       独立同步 Hub 二进制及 CLI
+  internal/            core / db / engine / collectors / ai / sync / upgrades / cloud / local / hub / desktop
+frontend/              Vue 3 + TypeScript + Vite + ECharts
+config/                提示模板与知识库配置
+deploy/go/             精简 Alpine Dockerfiles、Caddyfile 与 Compose 编排
+scripts/               Windows 安装包（Inno Setup 6）与 Linux 静态交叉编译脚本
+tests/                 前端单元测试（tests/frontend-*.test.mjs）
+docs/                  使用指南、实施方案、验收报告与发行说明
 ```
 
 | 文档 | 内容 |

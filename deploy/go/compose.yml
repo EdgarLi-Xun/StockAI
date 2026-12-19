@@ -7,11 +7,11 @@ services:
     build:
       context: ../..
       dockerfile: deploy/go/Dockerfile.server
-    image: stockai-go-server:3.2.30
+    image: stockai-go-server:4.0.0
     restart: unless-stopped
     init: true
     stop_grace_period: 16m
-    env_file: ${STOCKAI_ENV_FILE:-../cloud/.env}
+    env_file: ${STOCKAI_ENV_FILE:-.env}
     environment:
       STOCKAI_CLOUD_DATA_DIR: /var/lib/stockai/live
       STOCKAI_ERASURE_DIR: /var/lib/stockai-erasures
@@ -30,11 +30,11 @@ services:
     platform: linux/amd64
     image: caddy:2.11.7-alpine@sha256:04913b1da43339a40ad1ea87827d70a576ac5aa6cf674c6e24fdca675887533a
     restart: unless-stopped
-    env_file: ${STOCKAI_ENV_FILE:-../cloud/.env}
+    env_file: ${STOCKAI_ENV_FILE:-.env}
     depends_on: [app]
     ports: ["80:80", "443:443", "443:443/udp"]
     volumes:
-      - ../cloud/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./Caddyfile.server:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     networks: [private]
@@ -45,10 +45,10 @@ services:
     build:
       context: ../..
       dockerfile: deploy/go/Dockerfile.hub
-    image: stockai-go-hub:3.2.30
+    image: stockai-go-hub:4.0.0
     restart: unless-stopped
     init: true
-    env_file: ${STOCKAI_HUB_ENV_FILE:-../hub/.env}
+    env_file: ${STOCKAI_HUB_ENV_FILE:-.env.hub}
     environment:
       STOCKAI_HUB_BEHIND_TLS_PROXY: "1"
       STOCKAI_HUB_DATA_DIR: /var/lib/stockai-hub/live

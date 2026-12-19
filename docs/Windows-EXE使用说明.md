@@ -1,8 +1,8 @@
 # StockAI 桌面与 Web 共用版
 
-当前版本为 **3.2.30**（2026-12-18）。下载 `StockAI-3.2.30-Setup.exe`，并核对同名 `.exe.sha256`。安装后的桌面程序与附属 Web 共用工作区，同步、独立 Hub、远程客户端及升级操作见 [同步与升级使用说明](使用说明-同步与升级.md)。先前预览版和 2.0.0 的验收记录保留，本次变更见仓库根目录的更新记录。
+当前版本为 **4.0.0**（2026-12-19，Go + Wails v2 全量重构版）。下载 `StockAI-4.0.0-Setup.exe`，并核对同名 `.exe.sha256`。安装后的桌面程序与附属 Web 共用工作区，同步、独立 Hub、远程客户端及升级操作见 [同步与升级使用说明](使用说明-同步与升级.md)。先前预览版、3.2 与 2.0.0 的验收记录保留，本次重构详见 [验收报告-Go与Wails全量重构.md](验收报告-Go与Wails全量重构.md) 与仓库根目录的更新记录。
 
-运行 `StockAI-3.2.30-Setup.exe` 安装到当前 Windows 用户，然后从开始菜单打开 StockAI。安装位置是 `%LOCALAPPDATA%\Programs\StockAI`。Python、Qt、后端、网页和加密备份工具都在这个目录里，不需要另装 Python、Node.js 或部署 Linux 服务。适用于 Windows 10/11 x64。安装不要求管理员权限。已发布的 3.2.2 单文件 EXE 不会自动变成安装版，需要手动运行一次安装包。
+运行 `StockAI-4.0.0-Setup.exe` 安装到当前 Windows 用户，然后从开始菜单打开 StockAI。安装位置是 `%LOCALAPPDATA%\Programs\StockAI`。程序采用纯 Go 单二进制 + Windows 系统 WebView2，内置 SQLite 3.54.1 与原生 `age` 加密备份能力，不需要另装 Python、Node.js、Qt 或外部 `age.exe`。适用于 Windows 10/11 x64，安装不要求管理员权限；从 `v3.2.x` 覆盖或应用内升级自动保留 `%LOCALAPPDATA%\StockAI\workspace` 全部研究资料。
 
 首次打开后在页面创建本机账号；无需邀请码或验证邮件。账号、模型配置、自选、报告、提醒、日志和实验在桌面与 Web 中共享。模型仍需本人安装 Ollama、启动本机 OpenAI 兼容服务（如 Strata），或配置个人服务商凭据；安装包不包含模型权重、凭据或示例交易行情。
 
@@ -38,6 +38,10 @@
 
 ## 构建与验证
 
-开发者在已安装依赖的 Windows 构建环境运行 `python scripts/package-exe.py`。构建工具是 PyInstaller 6.22.3 和 Inno Setup 6。前端、运行时资源和采集子进程被收集为目录，并去掉 Qt 调试资源、未使用模块和多余语言包，再打成每用户安装包。输出 `dist/StockAI-<版本>-Setup.exe`、SHA-256 与构建元数据；发布包不包含开发账号、数据库、API Key 或主密钥。
+开发者在已安装 Go 1.24+、Node.js 22+ 与 Inno Setup 6 的 Windows 构建环境运行：
 
-实际执行结果登记在「Windows-EXE验收记录.md」。真实行情联网、模型服务与邮件仍按项目既有的外部联调项分别验证。
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build-go-windows.ps1 -OutputDir dist
+```
+
+构建脚本会编译公网前端与零 CGO 的 Wails v2 `StockAI.exe`，再由 Inno Setup 6 生成每用户安装包 `dist/StockAI-<版本>-Setup.exe`、`.sha256` 与 `.build.json`；发布包不包含开发账号、数据库、API Key 或主密钥。实际验收结果登记在 [验收报告-Go与Wails全量重构.md](验收报告-Go与Wails全量重构.md)。

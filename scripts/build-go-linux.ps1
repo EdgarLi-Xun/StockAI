@@ -7,7 +7,7 @@
 #>
 [CmdletBinding()]
 param(
-    [string]$AppVersion = "3.2.30",
+    [string]$AppVersion = "",
     [string]$OutputDir = "",
     [string]$TargetArch = "amd64"
 )
@@ -16,20 +16,30 @@ $ErrorActionPreference = "Stop"
 
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $GoRootDir = Join-Path $RepoRoot "go"
+if ([string]::IsNullOrWhiteSpace($AppVersion)) {
+    $storeGo = Get-Content -LiteralPath (Join-Path $GoRootDir "internal\cloud\store.go") -Raw -Encoding UTF8
+    if ($storeGo -match 'const\s+Version\s*=\s*"([^"]+)"') {
+        $AppVersion = $Matches[1]
+    } else {
+        throw "无法从 go/internal/cloud/store.go 读取版本号"
+    }
+}
 if ([string]::IsNullOrWhiteSpace($OutputDir)) {
     $OutputDir = Join-Path $RepoRoot ".tmp\go-linux"
+} elseif (-not [System.IO.Path]::IsPathRooted($OutputDir)) {
+    $OutputDir = [System.IO.Path]::GetFullPath((Join-Path $RepoRoot $OutputDir))
 }
 
 function Resolve-GoExe {
+    $cmd = Get-Command go -ErrorAction SilentlyContinue
+    if ($cmd -and (Test-Path -LiteralPath $cmd.Source -PathType Leaf)) {
+        return $cmd.Source
+    }
     $candidates = @()
     if (-not [string]::IsNullOrWhiteSpace($env:GOROOT)) {
         $candidates += (Join-Path $env:GOROOT "bin\go.exe")
     }
     $candidates += "C:\Program Files\Go\bin\go.exe"
-    $cmd = Get-Command go -ErrorAction SilentlyContinue
-    if ($cmd) {
-        $candidates += $cmd.Source
-    }
     foreach ($c in $candidates) {
         if ($c -and (Test-Path -LiteralPath $c -PathType Leaf)) {
             return $c
