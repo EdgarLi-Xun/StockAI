@@ -50,7 +50,9 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [InstallDelete]
 Type: filesandordirs; Name: "{app}\_internal"
-Type: filesandordirs; Name: "{app}\frontend\dist-public\assets"
+Type: filesandordirs; Name: "{app}\frontend"
+Type: filesandordirs; Name: "{app}\config"
+Type: filesandordirs; Name: "{app}\docs"
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs

@@ -1,5 +1,19 @@
 # 更新记录
 
+## [4.1.0] - 2026-12-19
+
+- **在线自动更新闭环**：桌面端接通 GitHub Releases 检查、`.sha256` 严格校验、流式下载（含进度与取消）、缓存清理及 `runUpgradeHelper` 静默暂存/探针/原子切换重启全链路，并接入在途任务与未保存草稿阻断检查。
+- **自包含精简安装**：通过 `embed.FS` 将 `frontend/dist-public` 与 `assistant-knowledge.json` 编入 `StockAI.exe`，安装目录精简为 3 个文件（`StockAI.exe` + `unins000.exe` + `unins000.dat`），安装包约 `8.10 MiB`；覆盖安装自动清理旧版 `_internal`、`frontend`、`config`、`docs`。
+- **原生图标与版本属性**：集成 `gen-winres` 生成 `StockAI.exe` 图标（资源 ID 1）、中英文 `VS_VERSIONINFO`、Per-Monitor V2 DPI 与 Win10/11 清单；系统托盘优先加载内嵌品牌图标。
+- **远程 HTTPS 独立窗口**：`--remote-url` 改为启动独立 WebView2 窗口（隔离 `webview2-remote/<pid>`），并在 JS 与 Go 端双重校验来源后注入 `window.stockaiLogin` 凭据桥接。
+- **回测热循环优化**：5,000 根 K 线 9 路并发回测 + `buy_hold` 实测从 `22.75 ms/op` 降至 `11.39 ms/op`（较 Python 基线提速 47.4×），内存分配 `-64.1%`、分配次数 `-73.8%`。
+- **工程整理**：新增 `.github/workflows/ci.yml` 日常门禁；按路由域拆分 `cloud/server.go` 为 6 个文件；精简 `README.md` 归档章节。
+
+### 发布说明
+
+- 发布 `StockAI-4.1.0-Setup.exe`（附 `.sha256` 与 `.build.json`）及 Linux amd64 静态二进制 `stockai-server-linux-amd64`、`stockai-hub-linux-amd64`（附 `.sha256` 与 `linux-amd64.build.json`）。
+- 沿用每用户安装路径 `%LOCALAPPDATA%\Programs\StockAI` 与原工作区 `%LOCALAPPDATA%\StockAI\workspace`。
+
 ## [4.0.1] - 2026-12-19
 
 - Windows 安装脚本 `scripts/desktop.iss` 新增 `[InstallDelete]`，覆盖安装时自动清理旧版 PyInstaller 遗留的 `{app}\_internal` 目录与过期前端静态分片 `{app}\frontend\dist-public\assets`，保持 `%LOCALAPPDATA%\StockAI\workspace` 工作区不受影响。

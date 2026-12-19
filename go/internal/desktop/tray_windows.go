@@ -53,6 +53,8 @@ var (
 	procTranslateMessage  = user32DLL.NewProc("TranslateMessage")
 	procDispatchMessageW  = user32DLL.NewProc("DispatchMessageW")
 	procLoadIconW         = user32DLL.NewProc("LoadIconW")
+	procLoadImageW        = user32DLL.NewProc("LoadImageW")
+	procGetSystemMetrics  = user32DLL.NewProc("GetSystemMetrics")
 	procCreatePopupMenu   = user32DLL.NewProc("CreatePopupMenu")
 	procAppendMenuW       = user32DLL.NewProc("AppendMenuW")
 	procDestroyMenu       = user32DLL.NewProc("DestroyMenu")
@@ -145,7 +147,16 @@ func (t *Tray) run() {
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
 	className, _ := syscall.UTF16PtrFromString("StockAITrayClass")
-	icon, _, _ := procLoadIconW.Call(0, idiApp)
+	// Prefer embedded PE resource icon ID 1 at small-icon DPI size; fall back to default app icon.
+	smCX, _, _ := procGetSystemMetrics.Call(49) // SM_CXSMICON
+	smCY, _, _ := procGetSystemMetrics.Call(50) // SM_CYSMICON
+	icon, _, _ := procLoadImageW.Call(hInst, 1, 1 /* IMAGE_ICON */, smCX, smCY, 0)
+	if icon == 0 {
+		icon, _, _ = procLoadImageW.Call(hInst, 1, 1 /* IMAGE_ICON */, 0, 0, 0x00000040 /* LR_DEFAULTSIZE */)
+	}
+	if icon == 0 {
+		icon, _, _ = procLoadIconW.Call(0, idiApp)
+	}
 	wc := wndClassExW{
 		Size:      uint32(unsafe.Sizeof(wndClassExW{})),
 		WndProc:   syscall.NewCallback(trayWndProc),

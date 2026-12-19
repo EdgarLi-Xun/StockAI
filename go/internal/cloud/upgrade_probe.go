@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -30,8 +31,13 @@ type UpgradeProbeConfig struct {
 	ClientOnly      bool           `json:"client_only"`
 }
 
-// RunUpgradeProbe executes the offline versioned health probe and writes canonical JSON to resultPath.
+// RunUpgradeProbe executes the offline versioned health probe reading static assets from disk.
 func RunUpgradeProbe(ctx context.Context, configPath, resultPath, staticDir string) (map[string]any, error) {
+	return RunUpgradeProbeWithFS(ctx, configPath, resultPath, staticDir, nil)
+}
+
+// RunUpgradeProbeWithFS executes the offline versioned health probe using staticFS when embedded, else staticDir.
+func RunUpgradeProbeWithFS(ctx context.Context, configPath, resultPath, staticDir string, staticFS fs.FS) (map[string]any, error) {
 	raw, err := os.ReadFile(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("读取升级探针配置失败: %w", err)
@@ -52,7 +58,12 @@ func RunUpgradeProbe(ctx context.Context, configPath, resultPath, staticDir stri
 		component = "desktop"
 	}
 
-	frontendOK := verifyFrontendBuildManifest(staticDir, Version)
+	var frontendOK bool
+	if staticFS != nil {
+		frontendOK = verifyFrontendBuildManifestFS(staticFS, Version)
+	} else {
+		frontendOK = verifyFrontendBuildManifest(staticDir, Version)
+	}
 	caps := map[string]any{"schema": 3, "api": 1, "sync": 1}
 
 	if pcfg.ClientOnly {
@@ -172,6 +183,44 @@ func writeCanonicalProbeResult(path string, value map[string]any) error {
 		return err
 	}
 	return core.AtomicPrivate(path, b)
+}
+
+func verifyFrontendBuildManifestFS(staticFS fs.FS, expectedVersion string) bool {
+	if staticFS == nil {
+		return false
+	}
+	if _, err := fs.Stat(staticFS, "index.html"); err != nil {
+		return false
+	}
+	raw, err := fs.ReadFile(staticFS, "version.json")
+	if err != nil {
+		return false
+	}
+	var manifest struct {
+		Version string            `json:"version"`
+		Files   map[string]string `json:"files"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return false
+	}
+	if manifest.Version != expectedVersion || len(manifest.Files) == 0 {
+		return false
+	}
+	for rel, expectedHash := range manifest.Files {
+		clean := strings.TrimPrefix(filepath.ToSlash(rel), "/")
+		if clean == "" || strings.Contains(clean, "..") || strings.Contains(clean, `\`) {
+			return false
+		}
+		data, err := fs.ReadFile(staticFS, clean)
+		if err != nil {
+			return false
+		}
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != expectedHash {
+			return false
+		}
+	}
+	return true
 }
 
 func verifyFrontendBuildManifest(staticDir, expectedVersion string) bool {

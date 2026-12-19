@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'docs/**'
+      - '*.md'
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Frontend tests and builds
+        shell: pwsh
+        run: |
+          npm --prefix frontend ci
+          if ($LASTEXITCODE -ne 0) { throw 'frontend npm ci 失败' }
+          node --test tests/frontend-*.test.mjs
+          if ($LASTEXITCODE -ne 0) { throw '前端单元测试失败' }
+          npm --prefix frontend run build
+          if ($LASTEXITCODE -ne 0) { throw '本地前端构建失败' }
+          npm --prefix frontend run build:public
+          if ($LASTEXITCODE -ne 0) { throw '公网前端构建失败' }
+
+      - name: Go vet, tests, and cross-compile check
+        shell: pwsh
+        run: |
+          $env:CGO_ENABLED = '0'
+          Push-Location go
+          try {
+            go vet ./...
+            if ($LASTEXITCODE -ne 0) { throw 'go vet 失败' }
+            go test -count=1 ./...
+            if ($LASTEXITCODE -ne 0) { throw 'go test 失败' }
+            go build ./cmd/stockai-desktop
+            if ($LASTEXITCODE -ne 0) { throw 'stockai-desktop 编译失败' }
+            $env:GOOS = 'linux'; $env:GOARCH = 'amd64'
+            go build ./cmd/stockai-server
+            if ($LASTEXITCODE -ne 0) { throw 'stockai-server Linux 交叉编译失败' }
+            go build ./cmd/stockai-hub
+            if ($LASTEXITCODE -ne 0) { throw 'stockai-hub Linux 交叉编译失败' }
+            Remove-Item -Force -ErrorAction SilentlyContinue stockai-desktop.exe, stockai-server, stockai-hub
+          } finally {
+            Pop-Location
+          }

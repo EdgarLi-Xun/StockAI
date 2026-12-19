@@ -1078,9 +1078,15 @@ func failExperiment(ctx context.Context, store *Store, uid, expID, code string) 
 	return errors.New(code)
 }
 
-// AssistantKnowledge reads versioned help entries from config/assistant-knowledge.json.
+// AssistantKnowledge reads versioned help entries from embedded bytes or config/assistant-knowledge.json.
 func AssistantKnowledge(store *Store) map[string]any {
-	raw, err := os.ReadFile(store.Cfg.KnowledgeFile)
+	var raw []byte
+	var err error
+	if len(store.Cfg.KnowledgeBytes) > 0 {
+		raw = store.Cfg.KnowledgeBytes
+	} else {
+		raw, err = os.ReadFile(store.Cfg.KnowledgeFile)
+	}
 	if err != nil {
 		return map[string]any{"version": Version, "entries": []any{}}
 	}

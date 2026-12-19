@@ -43,3 +43,5 @@ htmlcov/
 *.pfx
 .DS_Store
 Thumbs.db
+go/cmd/stockai-desktop/embedded/
+go/cmd/stockai-desktop/*.syso

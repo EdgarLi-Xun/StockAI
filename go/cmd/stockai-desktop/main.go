@@ -2,21 +2,26 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
 
 	"github.com/EdgarLi-Xun/StockAI/go/internal/cloud"
+	"github.com/EdgarLi-Xun/StockAI/go/internal/core"
 	"github.com/EdgarLi-Xun/StockAI/go/internal/desktop"
+	"github.com/EdgarLi-Xun/StockAI/go/internal/upgrades"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -83,11 +88,19 @@ func main() {
 		return
 	}
 
+	staticFS := embeddedStaticFS()
 	staticDir := *staticDirFlag
-	if staticDir == "" {
+	if staticDir == "" && staticFS == nil {
 		staticDir = resolveResourcePath("frontend", "dist-public")
 	}
-	knowledgeFile := resolveResourcePath("config", "assistant-knowledge.json")
+	if staticDir != "" {
+		staticFS = nil
+	}
+	knowledgeBytes := embeddedKnowledgeJSON()
+	knowledgeFile := ""
+	if len(knowledgeBytes) == 0 {
+		knowledgeFile = resolveResourcePath("config", "assistant-knowledge.json")
+	}
 	releaseRoot := resolveResourcePath("config", "release-root.json")
 
 	port, err := desktop.ChoosePort(*preferredPort)
@@ -103,6 +116,8 @@ func main() {
 		fmt.Fprintln(os.Stderr, "初始化桌面工作区失败:", err)
 		os.Exit(1)
 	}
+	cfg.StaticFS = staticFS
+	cfg.KnowledgeBytes = knowledgeBytes
 
 	// Single-instance Named Pipe check (skip in --smoke-test).
 	var singleInst *desktop.SingleInstance
@@ -197,6 +212,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
+	rt.OnDesktopUpgrade = func(tx map[string]any) error {
+		id, _ := tx["id"].(string)
+		confirm, _ := tx["confirmation"].(string)
+		if err := desktop.HandoffUpgrade(home, id, confirm, false, "", ""); err != nil {
+			return err
+		}
+		go func() {
+			time.Sleep(350 * time.Millisecond)
+			appInst.RequestQuit()
+		}()
+		return nil
+	}
 
 	// Headless --tray or --web mode: run local server + system tray without spawning a WebView2 window.
 	if *trayOnly || *webOnly {
@@ -283,12 +310,10 @@ func runRemoteClient(home, rawURL, account string, smokeTest bool, resultPath st
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
-	// Remote mode opens the pinned remote HTTPS origin cleanly in default browser or Wails remote shell.
-	if err := desktop.OpenExternalURL(orig); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+	if err := runRemoteWindow(home, orig, pid, appInst); err != nil {
+		fmt.Fprintln(os.Stderr, "启动远程窗口失败:", err)
 		os.Exit(1)
 	}
-	_ = appInst
 }
 
 func runDesktopCLI(argv []string) {
@@ -353,11 +378,121 @@ func runUpgradeHelper(argv []string) {
 	confirm := fs.String("confirmation", "", "confirmation hash")
 	parentPID := fs.Int("parent", 0, "parent pid")
 	_ = fs.Parse(argv)
+	if *home == "" || *txID == "" || *confirm == "" {
+		fmt.Fprintln(os.Stderr, "升级交接参数缺失")
+		os.Exit(2)
+	}
 	if *parentPID > 0 && !desktop.WaitForProcessExit(*parentPID, 120*time.Second) {
 		fmt.Fprintln(os.Stderr, "旧客户端尚未退出，升级未开始")
 		os.Exit(1)
 	}
-	fmt.Fprintf(os.Stderr, "升级交接已就绪: home=%s tx=%s confirmation=%s\n", *home, *txID, *confirm)
+
+	ctrlDir := filepath.Join(*home, "control")
+	dataDir := filepath.Join(*home, "data")
+	keyFile := filepath.Join(*home, "secrets", "keys.json")
+	var lock *core.ProcessLock
+	for i := 0; i < 240; i++ {
+		l, err := core.AcquireProcessLock(filepath.Join(ctrlDir, "service.lock"), false, 500*time.Millisecond)
+		if err == nil {
+			lock = l
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if lock == nil {
+		fmt.Fprintln(os.Stderr, "本机服务尚未停止，升级没有开始")
+		os.Exit(1)
+	}
+	defer func() { _ = lock.Release() }()
+
+	keys, err := core.LoadKeyring(keyFile)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "加载主密钥失败:", err)
+		os.Exit(1)
+	}
+	stateKeySum := sha256.Sum256(append([]byte("stockai-upgrades-state:"), keys.Keys[keys.Active]...))
+	mgr, err := upgrades.NewManager(upgrades.ManagerConfig{
+		Folder:       filepath.Join(ctrlDir, "upgrades"),
+		WorkspaceDir: dataDir,
+		ControlDir:   ctrlDir,
+		StateKey:     stateKeySum[:],
+		Target: upgrades.Target{
+			Component:    "desktop",
+			Platform:     runtime.GOOS,
+			Architecture: runtime.GOARCH,
+			Form:         "exe",
+			Version:      cloud.Version,
+			Capabilities: map[string]int{"schema": 3, "api": 1, "sync": 1},
+		},
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "打开升级状态失败:", err)
+		os.Exit(1)
+	}
+	txAny, ok, err := mgr.State.Get("transaction:" + *txID)
+	if err != nil || !ok {
+		fmt.Fprintln(os.Stderr, "升级计划不存在")
+		os.Exit(1)
+	}
+	tx := txAny.(map[string]any)
+	if tx["confirmation"] != *confirm {
+		fmt.Fprintln(os.Stderr, "升级确认摘要不匹配")
+		os.Exit(1)
+	}
+	targetVer, _ := tx["target_version"].(string)
+	pkgPath := mgr.PackagePath(*txID)
+	staging := filepath.Join(ctrlDir, "upgrades", "installations", *txID, "app")
+	_ = os.RemoveAll(staging)
+
+	if err := desktop.SilentInstall(pkgPath, staging); err != nil {
+		mgr.MarkTransactionFailed(*txID, "PACKAGE")
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	probeCfg := filepath.Join(filepath.Dir(staging), "probe-config.json")
+	probeRes := filepath.Join(filepath.Dir(staging), "probe-result.json")
+	pcfgBytes, _ := json.Marshal(cloud.UpgradeProbeConfig{
+		Component:       "desktop",
+		Data:            dataDir,
+		Erasures:        ctrlDir,
+		KeyFile:         keyFile,
+		PublicURL:       "http://127.0.0.1:8765",
+		Dev:             true,
+		ExpectedVersion: targetVer,
+	})
+	_ = core.AtomicPrivate(probeCfg, pcfgBytes)
+	_ = os.Remove(probeRes)
+
+	probeExe := filepath.Join(staging, "StockAI.exe")
+	if err := runExternalProbe(probeExe, probeCfg, probeRes, filepath.Dir(staging)); err != nil {
+		mgr.MarkTransactionFailed(*txID, "HEALTH")
+		fmt.Fprintln(os.Stderr, "新版本探针未通过:", err)
+		os.Exit(1)
+	}
+	resBytes, err := os.ReadFile(probeRes)
+	if err != nil {
+		mgr.MarkTransactionFailed(*txID, "HEALTH")
+		os.Exit(1)
+	}
+	var report map[string]any
+	if json.Unmarshal(resBytes, &report) != nil ||
+		report["version"] != targetVer ||
+		report["database"] != true ||
+		report["archives"] != true ||
+		report["control"] != true ||
+		report["frontend"] != true ||
+		report["protocol"] != true {
+		mgr.MarkTransactionFailed(*txID, "HEALTH")
+		os.Exit(1)
+	}
+	if _, err := mgr.MarkTransactionSucceeded(*txID, targetVer); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	if err := desktop.ScheduleSwap(os.Getpid(), staging, []string{"--data-dir", *home, "--local"}); err != nil {
+		fmt.Fprintln(os.Stderr, "启动程序目录切换失败:", err)
+		os.Exit(1)
+	}
 }
 
 func runUpgradeProbe(argv []string) {
@@ -379,11 +514,23 @@ func runUpgradeProbe(argv []string) {
 			configPath = arg
 		}
 	}
-	if staticDir == "" {
+	var staticFS = embeddedStaticFS()
+	if staticDir != "" {
+		staticFS = nil
+	} else if staticFS == nil {
 		staticDir = resolveResourcePath("frontend", "dist-public")
 	}
-	if _, err := cloud.RunUpgradeProbe(context.Background(), configPath, resultPath, staticDir); err != nil {
+	if _, err := cloud.RunUpgradeProbeWithFS(context.Background(), configPath, resultPath, staticDir, staticFS); err != nil {
 		fmt.Fprintln(os.Stderr, "升级探针检查失败:", err)
 		os.Exit(1)
 	}
+}
+
+func runExternalProbe(exePath, configPath, resultPath, workDir string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, exePath, "--upgrade-probe", configPath, "--result", resultPath)
+	cmd.Dir = workDir
+	cmd.Env = append(os.Environ(), "STOCKAI_CLOUD_NO_BACKGROUND=1")
+	return cmd.Run()
 }

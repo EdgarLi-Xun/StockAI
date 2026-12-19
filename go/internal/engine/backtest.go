@@ -234,10 +234,70 @@ func ExecutablePrice(raw decimal.Decimal, side string, tick decimal.Decimal, sli
 	return scaled.Floor().Mul(tick), nil
 }
 
+var pow10Table = [...]float64{1, 10, 100, 1000, 10000, 100000, 1000000}
+
 func roundHalfToEven(v float64, places int32) float64 {
-	// Python's round(float, n) performs round-half-to-even on the exact binary float value.
+	// Fast path avoids decimal.NewFromFloat allocations when v*10^places is unambiguously away from a .5 tie.
+	if places >= 0 && int(places) < len(pow10Table) && !math.IsNaN(v) && !math.IsInf(v, 0) {
+		scale := pow10Table[places]
+		scaled := v * scale
+		if math.Abs(scaled) < 1e12 {
+			frac := math.Abs(scaled - math.Trunc(scaled))
+			if math.Abs(frac-0.5) > 1e-6 {
+				return math.RoundToEven(scaled) / scale
+			}
+		}
+	}
+	// Exact Python round(float, n) fallback for tie edge cases.
 	d := decimal.NewFromFloat(v)
 	return decToFloat(d.RoundBank(places))
+}
+
+// roundMoneyFastCents computes Money(cash + shares*close) in exact int64 cents when unambiguous,
+// falling back to Decimal ROUND_HALF_UP near half-cent boundaries or extreme values.
+func roundMoneyFastCents(cashCents int64, shares int, closePrice float64) (int64, bool) {
+	if shares == 0 {
+		return cashCents, true
+	}
+	if math.IsNaN(closePrice) || math.IsInf(closePrice, 0) || math.Abs(closePrice) > 1e7 || shares > 1e8 || shares < -1e8 {
+		return 0, false
+	}
+	prod := float64(shares) * closePrice * 100.0
+	if math.Abs(prod) > 1e14 {
+		return 0, false
+	}
+	frac := math.Abs(prod - math.Trunc(prod))
+	if math.Abs(frac-0.5) < 1e-5 {
+		return 0, false
+	}
+	var add int64
+	if prod >= 0 {
+		add = int64(math.Floor(prod + 0.5))
+	} else {
+		add = -int64(math.Floor(-prod + 0.5))
+	}
+	return cashCents + add, true
+}
+
+func decToCentsExact(d decimal.Decimal) (int64, bool) {
+	scaled := d.Shift(2)
+	if !scaled.IsInteger() {
+		return 0, false
+	}
+	v := scaled.IntPart()
+	// Verify no int64 overflow via round-trip string/big check: safe if |v| < 9e15.
+	if v > 9e15 || v < -9e15 {
+		return 0, false
+	}
+	return v, true
+}
+
+func centsToFloat(c int64) float64 {
+	return float64(c) / 100.0
+}
+
+func centsToDec(c int64) decimal.Decimal {
+	return decimal.New(c, -2)
 }
 
 func limitBounds(meta BarMetadata, prev decimal.Decimal, rules Rules, tick decimal.Decimal) (decimal.Decimal, decimal.Decimal, error) {
@@ -296,6 +356,8 @@ func RunEngine(bars []Bar, params Parameters, item Instrument, fees Fees, budget
 	completed := make([]float64, 0)
 
 	peak := cash
+	peakCents, hasCents := decToCentsExact(cash)
+	cashCents := peakCents
 	maxDD := 0.0
 	totalFees := decimal.Zero
 
@@ -309,6 +371,7 @@ func RunEngine(bars []Bar, params Parameters, item Instrument, fees Fees, budget
 		return EngineRun{}, err
 	}
 	stopLossMult := one.Sub(stopLossFactor)
+	stopLossThresh := 0.0
 
 	budgetCap := budgetLimit
 	if budgetCap > 1000 {
@@ -319,6 +382,17 @@ func RunEngine(bars []Bar, params Parameters, item Instrument, fees Fees, budget
 		return EngineRun{}, err
 	}
 	hardThousand := decimal.NewFromInt(1000)
+
+	syncCents := func() {
+		cashCents, hasCents = decToCentsExact(cash)
+		if hasCents {
+			if pc, ok := decToCentsExact(peak); ok {
+				peakCents = pc
+			} else {
+				hasCents = false
+			}
+		}
+	}
 
 	pushHistory := func(val float64) {
 		n := len(history)
@@ -380,6 +454,8 @@ func RunEngine(bars []Bar, params Parameters, item Instrument, fees Fees, budget
 				cycleIncome = cycleIncome.Add(Money(divCash))
 				shares = int(newSharesDec.IntPart())
 				entryPrice = entryPrice.Sub(dividend).Div(split)
+				stopLossThresh = decToFloat(entryPrice.Mul(stopLossMult))
+				syncCents()
 			}
 			for j, x := range history {
 				xd, err := DecFloat(x)
@@ -400,104 +476,128 @@ func RunEngine(bars []Bar, params Parameters, item Instrument, fees Fees, budget
 			continue
 		}
 
-		var previous decimal.Decimal
-		if meta.ReferencePrice != nil {
-			previous, err = DecFloat(*meta.ReferencePrice)
-		} else if len(history) > 0 {
-			previous, err = DecFloat(history[len(history)-1])
-		} else {
-			previous, err = DecFloat(b.Open)
-		}
-		if err != nil {
-			return EngineRun{}, err
-		}
-
-		upper, lower, err := limitBounds(meta, previous, rules, tick)
-		if err != nil {
-			return EngineRun{}, err
-		}
-
-		quality := b.Quality
-		if quality == "" {
-			quality = "valid"
-		}
-		status := meta.TradingStatus
-		if status == "" {
-			status = "active"
-		}
-		riskFlag := meta.RiskFlag
-		if riskFlag == "" {
-			riskFlag = "clear"
-		}
-		tradable := b.Volume > 0 && quality == "valid" && status == "active" && riskFlag == "clear"
-
-		openDec, err := DecFloat(b.Open)
-		if err != nil {
-			return EngineRun{}, err
-		}
-		lowDec, err := DecFloat(b.Low)
-		if err != nil {
-			return EngineRun{}, err
-		}
-		highDec, err := DecFloat(b.High)
-		if err != nil {
-			return EngineRun{}, err
-		}
-		closeDec, err := DecFloat(b.Close)
-		if err != nil {
-			return EngineRun{}, err
-		}
-
-		if pending != "" && tradable {
-			side := pending
-			settled := rules.SettlementDays == 0 || day > entryDay
-			blocked := (side == "buy" && !openDec.LessThan(upper)) || (side == "sell" && !openDec.GreaterThan(lower))
-			if side == "sell" && !settled {
-				blocked = true
+		if pending != "" {
+			quality := b.Quality
+			if quality == "" {
+				quality = "valid"
 			}
-			if !blocked {
-				price, err := ExecutablePrice(openDec, side, tick, fees.SlippageBps)
+			status := meta.TradingStatus
+			if status == "" {
+				status = "active"
+			}
+			riskFlag := meta.RiskFlag
+			if riskFlag == "" {
+				riskFlag = "clear"
+			}
+			tradable := b.Volume > 0 && quality == "valid" && status == "active" && riskFlag == "clear"
+			if tradable {
+				var previous decimal.Decimal
+				if meta.ReferencePrice != nil {
+					previous, err = DecFloat(*meta.ReferencePrice)
+				} else if len(history) > 0 {
+					previous, err = DecFloat(history[len(history)-1])
+				} else {
+					previous, err = DecFloat(b.Open)
+				}
 				if err != nil {
 					return EngineRun{}, err
 				}
-				if price.LessThan(lowDec) || price.GreaterThan(highDec) || price.GreaterThan(upper) || price.LessThan(lower) {
-					rejected = append(rejected, RejectedSignal{TS: b.TS, Side: side, Reason: "滑点后价格超出OHLC或涨跌停范围"})
-					pending = ""
-				} else if side == "buy" && shares == 0 {
-					est, err := BudgetCheck(price, rules, item.AssetClass, fees, budgetCapDec, nil)
+				upper, lower, err := limitBounds(meta, previous, rules, tick)
+				if err != nil {
+					return EngineRun{}, err
+				}
+				openDec, err := DecFloat(b.Open)
+				if err != nil {
+					return EngineRun{}, err
+				}
+				lowDec, err := DecFloat(b.Low)
+				if err != nil {
+					return EngineRun{}, err
+				}
+				highDec, err := DecFloat(b.High)
+				if err != nil {
+					return EngineRun{}, err
+				}
+				side := pending
+				settled := rules.SettlementDays == 0 || day > entryDay
+				blocked := (side == "buy" && !openDec.LessThan(upper)) || (side == "sell" && !openDec.GreaterThan(lower))
+				if side == "sell" && !settled {
+					blocked = true
+				}
+				if !blocked {
+					price, err := ExecutablePrice(openDec, side, tick, fees.SlippageBps)
 					if err != nil {
 						return EngineRun{}, err
 					}
-					q := est.MaxQuantity
-					maxSpend := cash
-					if budgetCapDec.LessThan(maxSpend) {
-						maxSpend = budgetCapDec
-					}
-					if hardThousand.LessThan(maxSpend) {
-						maxSpend = hardThousand
-					}
-					for q >= rules.LotSize {
-						_, feeT, err := TransactionFees(price, q, item.AssetClass, "buy", fees, multDec)
+					if price.LessThan(lowDec) || price.GreaterThan(highDec) || price.GreaterThan(upper) || price.LessThan(lower) {
+						rejected = append(rejected, RejectedSignal{TS: b.TS, Side: side, Reason: "滑点后价格超出OHLC或涨跌停范围"})
+						pending = ""
+					} else if side == "buy" && shares == 0 {
+						est, err := BudgetCheck(price, rules, item.AssetClass, fees, budgetCapDec, nil)
 						if err != nil {
 							return EngineRun{}, err
 						}
-						if !Money(price.Mul(decimal.NewFromInt(int64(q))).Add(feeT)).GreaterThan(maxSpend) {
-							break
+						q := est.MaxQuantity
+						maxSpend := cash
+						if budgetCapDec.LessThan(maxSpend) {
+							maxSpend = budgetCapDec
 						}
-						q -= rules.QuantityStep
-					}
-					if q >= rules.LotSize {
-						_, f, err := TransactionFees(price, q, item.AssetClass, "buy", fees, multDec)
+						if hardThousand.LessThan(maxSpend) {
+							maxSpend = hardThousand
+						}
+						for q >= rules.LotSize {
+							_, feeT, err := TransactionFees(price, q, item.AssetClass, "buy", fees, multDec)
+							if err != nil {
+								return EngineRun{}, err
+							}
+							if !Money(price.Mul(decimal.NewFromInt(int64(q))).Add(feeT)).GreaterThan(maxSpend) {
+								break
+							}
+							q -= rules.QuantityStep
+						}
+						if q >= rules.LotSize {
+							_, f, err := TransactionFees(price, q, item.AssetClass, "buy", fees, multDec)
+							if err != nil {
+								return EngineRun{}, err
+							}
+							basis = Money(price.Mul(decimal.NewFromInt(int64(q))).Add(f))
+							cash = Money(cash.Sub(basis))
+							shares = q
+							entryDay = day
+							entryPrice = price
+							stopLossThresh = decToFloat(entryPrice.Mul(stopLossMult))
+							cycleIncome = decimal.Zero
+							totalFees = totalFees.Add(f)
+							syncCents()
+							var sigTS *string
+							if i > 0 {
+								s := bars[i-1].TS
+								sigTS = &s
+							}
+							trades = append(trades, TradeRecord{
+								TS:       b.TS,
+								Side:     "buy",
+								Price:    decToFloat(price),
+								Quantity: q,
+								Fees:     decToFloat(f),
+								Cash:     decToFloat(cash),
+								SignalTS: sigTS,
+							})
+						} else {
+							rejected = append(rejected, RejectedSignal{TS: b.TS, Side: side, Reason: "含费预算或现金不足"})
+						}
+						pending = ""
+					} else if side == "sell" && shares > 0 {
+						_, f, err := TransactionFees(price, shares, item.AssetClass, "sell", fees, multDec)
 						if err != nil {
 							return EngineRun{}, err
 						}
-						basis = Money(price.Mul(decimal.NewFromInt(int64(q))).Add(f))
-						cash = Money(cash.Sub(basis))
-						shares = q
-						entryDay = day
-						entryPrice = price
-						cycleIncome = decimal.Zero
+						proceeds := Money(price.Mul(decimal.NewFromInt(int64(shares))).Sub(f))
+						pnl := Money(proceeds.Add(cycleIncome).Sub(basis))
+						cash = Money(cash.Add(proceeds))
 						totalFees = totalFees.Add(f)
+						syncCents()
+						pnlF := decToFloat(pnl)
 						var sigTS *string
 						if i > 0 {
 							s := bars[i-1].TS
@@ -505,72 +605,72 @@ func RunEngine(bars []Bar, params Parameters, item Instrument, fees Fees, budget
 						}
 						trades = append(trades, TradeRecord{
 							TS:       b.TS,
-							Side:     "buy",
+							Side:     "sell",
 							Price:    decToFloat(price),
-							Quantity: q,
+							Quantity: shares,
 							Fees:     decToFloat(f),
+							PnL:      &pnlF,
 							Cash:     decToFloat(cash),
 							SignalTS: sigTS,
 						})
-					} else {
-						rejected = append(rejected, RejectedSignal{TS: b.TS, Side: side, Reason: "含费预算或现金不足"})
+						completed = append(completed, pnlF)
+						shares = 0
+						basis = decimal.Zero
+						cycleIncome = decimal.Zero
+						pending = ""
 					}
-					pending = ""
-				} else if side == "sell" && shares > 0 {
-					_, f, err := TransactionFees(price, shares, item.AssetClass, "sell", fees, multDec)
-					if err != nil {
-						return EngineRun{}, err
+				} else {
+					rejected = append(rejected, RejectedSignal{TS: b.TS, Side: side, Reason: "涨跌停或T+1阻止成交"})
+					if side == "buy" {
+						pending = ""
 					}
-					proceeds := Money(price.Mul(decimal.NewFromInt(int64(shares))).Sub(f))
-					pnl := Money(proceeds.Add(cycleIncome).Sub(basis))
-					cash = Money(cash.Add(proceeds))
-					totalFees = totalFees.Add(f)
-					pnlF := decToFloat(pnl)
-					var sigTS *string
-					if i > 0 {
-						s := bars[i-1].TS
-						sigTS = &s
-					}
-					trades = append(trades, TradeRecord{
-						TS:       b.TS,
-						Side:     "sell",
-						Price:    decToFloat(price),
-						Quantity: shares,
-						Fees:     decToFloat(f),
-						PnL:      &pnlF,
-						Cash:     decToFloat(cash),
-						SignalTS: sigTS,
-					})
-					completed = append(completed, pnlF)
-					shares = 0
-					basis = decimal.Zero
-					cycleIncome = decimal.Zero
-					pending = ""
-				}
-			} else {
-				rejected = append(rejected, RejectedSignal{TS: b.TS, Side: side, Reason: "涨跌停或T+1阻止成交"})
-				if side == "buy" {
-					pending = ""
 				}
 			}
 		}
 
 		pushHistory(b.Close)
-		val := Money(cash.Add(closeDec.Mul(decimal.NewFromInt(int64(shares)))))
-		if val.GreaterThan(peak) {
-			peak = val
+
+		var valF, cashF, dd float64
+		usedFast := false
+		if hasCents {
+			if valCents, ok := roundMoneyFastCents(cashCents, shares, b.Close); ok {
+				if valCents > peakCents {
+					peakCents = valCents
+					peak = centsToDec(peakCents)
+				}
+				if peakCents != 0 {
+					dd = float64(peakCents-valCents) / float64(peakCents)
+				}
+				valF = centsToFloat(valCents)
+				cashF = centsToFloat(cashCents)
+				usedFast = true
+			}
 		}
-		dd := 0.0
-		if !peak.IsZero() {
-			dd = decToFloat(peak.Sub(val).Div(peak))
+		if !usedFast {
+			closeDec, err := DecFloat(b.Close)
+			if err != nil {
+				return EngineRun{}, err
+			}
+			val := Money(cash.Add(closeDec.Mul(decimal.NewFromInt(int64(shares)))))
+			if val.GreaterThan(peak) {
+				peak = val
+				if pc, ok := decToCentsExact(peak); ok {
+					peakCents = pc
+				}
+			}
+			if !peak.IsZero() {
+				dd = decToFloat(peak.Sub(val).Div(peak))
+			}
+			valF = decToFloat(val)
+			cashF = decToFloat(cash)
 		}
 		if dd > maxDD {
 			maxDD = dd
 		}
 		equity = append(equity, EquityPoint{
 			TS:       b.TS,
-			Equity:   decToFloat(val),
-			Cash:     decToFloat(cash),
+			Equity:   valF,
+			Cash:     cashF,
 			Quantity: shares,
 			Drawdown: roundHalfToEven(dd*100, 4),
 		})
@@ -578,9 +678,23 @@ func RunEngine(bars []Bar, params Parameters, item Instrument, fees Fees, budget
 		if len(history) >= params.Slow {
 			fast := fastSum / float64(params.Fast)
 			slow := slowSum / float64(params.Slow)
-			if shares > 0 && (fast < slow || !closeDec.GreaterThan(entryPrice.Mul(stopLossMult))) {
-				pending = "sell"
-			} else if shares == 0 && fast > slow {
+			if shares > 0 {
+				if fast < slow {
+					pending = "sell"
+				} else {
+					if b.Close <= stopLossThresh*(1.0-1e-9) {
+						pending = "sell"
+					} else if b.Close <= stopLossThresh*(1.0+1e-9) {
+						closeDec, err := DecFloat(b.Close)
+						if err != nil {
+							return EngineRun{}, err
+						}
+						if !closeDec.GreaterThan(entryPrice.Mul(stopLossMult)) {
+							pending = "sell"
+						}
+					}
+				}
+			} else if fast > slow {
 				pending = "buy"
 			}
 		}
@@ -659,7 +773,12 @@ func BuyHold(bars []Bar, params Parameters, item Instrument, fees Fees, budgetLi
 	curve := make([]BuyHoldPoint, 0, max(0, len(bars)-startIndex))
 	rejected := make([]RejectedSignal, 0)
 	peak := cash
+	peakCents, hasCents := decToCentsExact(cash)
+	cashCents := peakCents
+	initCashCents, hasInitCents := decToCentsExact(initCashDec)
 	maxDD := decimal.Zero
+	maxDDFloat := 0.0
+	usedFastDD := hasCents && hasInitCents && initCashCents > 0
 
 	one := decimal.NewFromInt(1)
 	hundred := decimal.NewFromInt(100)
@@ -670,6 +789,18 @@ func BuyHold(bars []Bar, params Parameters, item Instrument, fees Fees, budgetLi
 	budgetCapDec, err := DecFloat(budgetCap)
 	if err != nil {
 		return BuyHoldRun{}, err
+	}
+
+	syncBHCents := func() {
+		cashCents, hasCents = decToCentsExact(cash)
+		if hasCents {
+			if pc, ok := decToCentsExact(peak); ok {
+				peakCents = pc
+			} else {
+				hasCents = false
+			}
+		}
+		usedFastDD = usedFastDD && hasCents
 	}
 
 	for i, b := range bars {
@@ -698,6 +829,7 @@ func BuyHold(bars []Bar, params Parameters, item Instrument, fees Fees, budgetLi
 			}
 			cash = Money(cash.Add(decimal.NewFromInt(int64(quantity)).Mul(dividend)))
 			quantity = int(newQ.IntPart())
+			syncBHCents()
 		}
 		if quantity == 0 {
 			var previous decimal.Decimal
@@ -766,6 +898,7 @@ func BuyHold(bars []Bar, params Parameters, item Instrument, fees Fees, budgetLi
 					paid = feeT
 					cash = Money(cash.Sub(price.Mul(decimal.NewFromInt(int64(q)))).Sub(paid))
 					quantity = q
+					syncBHCents()
 					fills = append(fills, BuyHoldFill{
 						TS:            b.TS,
 						Side:          "buy",
@@ -782,6 +915,28 @@ func BuyHold(bars []Bar, params Parameters, item Instrument, fees Fees, budgetLi
 			}
 		}
 
+		if usedFastDD {
+			if eqCents, ok := roundMoneyFastCents(cashCents, quantity, b.Close); ok {
+				if eqCents > peakCents {
+					peakCents = eqCents
+					peak = centsToDec(peakCents)
+				}
+				if peakCents > 0 {
+					dd := float64(peakCents-eqCents) / float64(peakCents)
+					if dd > maxDDFloat {
+						maxDDFloat = dd
+						maxDD = peak.Sub(centsToDec(eqCents)).Div(peak)
+					}
+				}
+				curve = append(curve, BuyHoldPoint{
+					TS:         b.TS,
+					Equity:     centsToFloat(eqCents),
+					Normalized: float64(eqCents) / float64(initCashCents) * 100.0,
+				})
+				continue
+			}
+			usedFastDD = false
+		}
 		closeDec, err := DecFloat(b.Close)
 		if err != nil {
 			return BuyHoldRun{}, err

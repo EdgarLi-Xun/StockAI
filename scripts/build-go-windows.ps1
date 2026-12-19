@@ -116,10 +116,33 @@ if (Test-Path -LiteralPath $StageDir) {
 New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
 $DesktopExe = Join-Path $StageDir "StockAI.exe"
-Write-Host "[3/5] Compiling StockAI.exe (Wails v2 production, zero-CGO)..."
+$IconFile = Join-Path $GoRootDir "cmd\stockai-desktop\icons\StockAI.ico"
+if (-not (Test-Path -LiteralPath $IconFile -PathType Leaf)) {
+    $FallbackIcon = Join-Path $RepoRoot ".tmp\exe-build\StockAI.ico"
+    if (Test-Path -LiteralPath $FallbackIcon -PathType Leaf) {
+        $IconFile = $FallbackIcon
+    } else {
+        throw "缺少应用图标：$IconFile"
+    }
+}
+
+$EmbeddedRoot = Join-Path $GoRootDir "cmd\stockai-desktop\embedded"
+$SysoPath = Join-Path $GoRootDir "cmd\stockai-desktop\rsrc_windows_amd64.syso"
+if (Test-Path -LiteralPath $EmbeddedRoot) { Remove-Item -LiteralPath $EmbeddedRoot -Recurse -Force }
+if (Test-Path -LiteralPath $SysoPath) { Remove-Item -LiteralPath $SysoPath -Force }
+
+Write-Host "[3/5] Embedding frontend/config, generating PE resources (icon + version), and compiling StockAI.exe..."
+New-Item -ItemType Directory -Force -Path (Join-Path $EmbeddedRoot "dist-public"), (Join-Path $EmbeddedRoot "config") | Out-Null
+Copy-Item -Path (Join-Path $FrontendDist "*") -Destination (Join-Path $EmbeddedRoot "dist-public") -Recurse -Force
+Copy-Item -LiteralPath (Join-Path $RepoRoot "config\assistant-knowledge.json") -Destination (Join-Path $EmbeddedRoot "config\assistant-knowledge.json") -Force
+
 Push-Location $GoRootDir
 try {
-    & $GoExe build -tags "desktop,production" -trimpath -ldflags "-s -w -H windowsgui" -o $DesktopExe ./cmd/stockai-desktop
+    & $GoExe run ./tools/gen-winres -icon $IconFile -out $SysoPath -version $AppVersion
+    if ($LASTEXITCODE -ne 0) {
+        throw "生成 Windows PE 资源（图标/版本）失败（exit=$LASTEXITCODE）"
+    }
+    & $GoExe build -tags "desktop,production,embed_dist" -trimpath -ldflags "-s -w -H windowsgui" -o $DesktopExe ./cmd/stockai-desktop
     if ($LASTEXITCODE -ne 0) {
         throw "StockAI.exe 编译失败（exit=$LASTEXITCODE）"
     }
@@ -133,27 +156,16 @@ try {
     }
 } finally {
     Pop-Location
+    if (Test-Path -LiteralPath $EmbeddedRoot) { Remove-Item -LiteralPath $EmbeddedRoot -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $SysoPath) { Remove-Item -LiteralPath $SysoPath -Force -ErrorAction SilentlyContinue }
 }
 
-Write-Host "[4/5] Staging clean runtime bundle (no Python/Qt/V8/external age)..."
-$StageFrontend = Join-Path $StageDir "frontend\dist-public"
-New-Item -ItemType Directory -Force -Path $StageFrontend | Out-Null
-Copy-Item -Path (Join-Path $FrontendDist "*") -Destination $StageFrontend -Recurse -Force
-
-$StageConfig = Join-Path $StageDir "config"
-New-Item -ItemType Directory -Force -Path $StageConfig | Out-Null
-foreach ($cfgName in @("assistant-knowledge.json", "prompt-standard.md", "prompt-full.md", "release-root.json")) {
-    $src = Join-Path $RepoRoot ("config\" + $cfgName)
-    if (Test-Path -LiteralPath $src -PathType Leaf) {
-        Copy-Item -LiteralPath $src -Destination (Join-Path $StageConfig $cfgName) -Force
-    }
-}
-
-$DocFile = Join-Path $RepoRoot "docs\Windows-EXE使用说明.md"
-if (Test-Path -LiteralPath $DocFile -PathType Leaf) {
-    $StageDocs = Join-Path $StageDir "docs"
-    New-Item -ItemType Directory -Force -Path $StageDocs | Out-Null
-    Copy-Item -LiteralPath $DocFile -Destination (Join-Path $StageDocs "Windows-EXE使用说明.md") -Force
+Write-Host "[4/5] Staging self-contained desktop bundle (embedded frontend/config, zero loose assets)..."
+$ReleaseRootSrc = Join-Path $RepoRoot "config\release-root.json"
+if (Test-Path -LiteralPath $ReleaseRootSrc -PathType Leaf) {
+    $StageConfig = Join-Path $StageDir "config"
+    New-Item -ItemType Directory -Force -Path $StageConfig | Out-Null
+    Copy-Item -LiteralPath $ReleaseRootSrc -Destination (Join-Path $StageConfig "release-root.json") -Force
 }
 
 $StagedFiles = Get-ChildItem -LiteralPath $StageDir -Recurse -File
@@ -161,16 +173,6 @@ $StagedCount = $StagedFiles.Count
 $StagedBytes = ($StagedFiles | Measure-Object -Property Length -Sum).Sum
 $DesktopExeBytes = (Get-Item -LiteralPath $DesktopExe).Length
 Write-Host ("      Staged: {0} files, {1:N2} MiB ({2} bytes); StockAI.exe = {3:N2} MiB" -f $StagedCount, ($StagedBytes / 1MB), $StagedBytes, ($DesktopExeBytes / 1MB))
-
-$IconFile = Join-Path $GoRootDir "cmd\stockai-desktop\icons\StockAI.ico"
-if (-not (Test-Path -LiteralPath $IconFile -PathType Leaf)) {
-    $FallbackIcon = Join-Path $RepoRoot ".tmp\exe-build\StockAI.ico"
-    if (Test-Path -LiteralPath $FallbackIcon -PathType Leaf) {
-        $IconFile = $FallbackIcon
-    } else {
-        throw "缺少应用图标：$IconFile"
-    }
-}
 
 $CoreVersion = ($AppVersion -split "-")[0]
 $VersionInfo = "$CoreVersion.0"

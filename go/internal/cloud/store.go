@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/netip"
 	"net/url"
 	"os"
@@ -17,7 +18,7 @@ import (
 )
 
 // Version is the canonical StockAI Cloud / Desktop release version.
-const Version = "4.0.1"
+const Version = "4.1.0"
 
 // StrategyVersion matches backend/config.py STRATEGY_VERSION.
 const StrategyVersion = "stockai-ma-rsi-vol/1.0"
@@ -46,8 +47,10 @@ type Config struct {
 	DesktopOrigins     []string
 	DesktopLANNetworks []string
 	StaticDir          string
+	StaticFS           fs.FS
 	ReleaseRootFile    string
 	KnowledgeFile      string
+	KnowledgeBytes     []byte
 	CollectorMode      string
 	PythonBin          string
 }

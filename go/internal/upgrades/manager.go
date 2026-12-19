@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -55,15 +56,20 @@ type CheckpointManager interface {
 
 // ManagerConfig configures the upgrade Manager.
 type ManagerConfig struct {
-	Folder        string
-	WorkspaceDir  string
-	ControlDir    string
-	RootFile      string
-	StateKey      []byte
-	Target        Target
-	Checkpoints   CheckpointManager
-	OnMaintenance func(enabled bool) error
-	HasBlockers   func() []string
+	Folder               string
+	WorkspaceDir         string
+	ControlDir           string
+	RootFile             string
+	Source               string
+	GitHubAPIBase        string
+	GitHubDownloadBase   string
+	HTTPClient           *http.Client
+	AllowLoopbackForTest bool
+	StateKey             []byte
+	Target               Target
+	Checkpoints          CheckpointManager
+	OnMaintenance        func(enabled bool) error
+	HasBlockers          func() []string
 }
 
 // Manager coordinates verified upgrade transactions, package uploads, preflight, execution, and recovery.
@@ -81,9 +87,14 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 	if _, ok, err := st.Get("settings"); err != nil {
 		return nil, err
 	} else if !ok {
+		ch := "stable"
+		if v, err := ParseVersion(cfg.Target.Version); err == nil && len(v.Pre) > 0 {
+			ch = "preview"
+		}
 		if err := st.Put("settings", map[string]any{
-			"channel":    "stable",
-			"auto_check": true,
+			"channel":            ch,
+			"automatic_check":    true,
+			"automatic_download": false,
 		}); err != nil {
 			return nil, err
 		}
@@ -118,11 +129,23 @@ func (m *Manager) Current() (map[string]any, error) {
 	return tx, nil
 }
 
-// Status returns a summary suitable for system upgrade status APIs.
+// Status returns a summary suitable for system upgrade status APIs matching SystemSettings.vue.
 func (m *Manager) Status() (map[string]any, error) {
-	settings, _, err := m.State.Get("settings")
-	if err != nil {
-		return nil, err
+	settings := m.settingsMap()
+	src := m.source()
+	repo := ParseRepository(src)
+	sourceKind := "unconfigured"
+	var releasePage any
+	if repo != "" {
+		sourceKind = "github"
+		releasePage = "https://github.com/" + repo + "/releases"
+	} else if src != "" {
+		sourceKind = "signed"
+	}
+	checkAny, _, _ := m.State.Get("check")
+	check, _ := checkAny.(map[string]any)
+	if check == nil || check["source_id"] != m.sourceID(settings) {
+		check = map[string]any{"status": "never_checked"}
 	}
 	tx, err := m.Current()
 	if err != nil {
@@ -134,17 +157,27 @@ func (m *Manager) Status() (map[string]any, error) {
 	}
 	if hist == nil {
 		hist = []any{}
+	} else if s, ok := hist.([]any); ok && len(s) > 30 {
+		hist = s[len(s)-30:]
 	}
+	cleanup, _, _ := m.State.Get("cache-cleanup")
 	return map[string]any{
-		"component":    m.cfg.Target.Component,
-		"version":      m.cfg.Target.Version,
-		"platform":     m.cfg.Target.Platform,
-		"architecture": m.cfg.Target.Architecture,
-		"form":         m.cfg.Target.Form,
-		"capabilities": m.cfg.Target.Capabilities,
-		"settings":     settings,
-		"transaction":  tx,
-		"history":      hist,
+		"component":         m.cfg.Target.Component,
+		"version":           m.cfg.Target.Version,
+		"current_version":   m.cfg.Target.Version,
+		"platform":          m.cfg.Target.Platform,
+		"architecture":      m.cfg.Target.Architecture,
+		"form":              m.cfg.Target.Form,
+		"source_configured": src != "",
+		"source_kind":       sourceKind,
+		"release_page":      releasePage,
+		"check":             check,
+		"capabilities":      m.cfg.Target.Capabilities,
+		"settings":          settings,
+		"transaction":       tx,
+		"history":           hist,
+		"cache_cleanup":     cleanup,
+		"executor":          m.cfg.Target.Component == "desktop",
 	}, nil
 }
 
@@ -357,16 +390,22 @@ func (m *Manager) Preflight(ident string, executor bool, now time.Time) (map[str
 		return nil, NewUpgradeError("RECOVERY", "计划所属工作区与当前目录不同，拒绝执行")
 	}
 
-	envAny, ok, err := m.State.Get("envelope:" + ident)
-	if err != nil || !ok {
-		return nil, NewUpgradeError("UNTRUSTED")
-	}
-	trust, err := m.Trust()
-	if err != nil {
-		return nil, err
-	}
-	if _, err := trust.Release(envAny.(map[string]any), m.cfg.Target, now); err != nil {
-		return nil, err
+	if tx["trust"] == "github-sha256" {
+		if err := m.BindGitHub(tx); err != nil {
+			return nil, err
+		}
+	} else {
+		envAny, ok, err := m.State.Get("envelope:" + ident)
+		if err != nil || !ok {
+			return nil, NewUpgradeError("UNTRUSTED")
+		}
+		trust, err := m.Trust()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := trust.Release(envAny.(map[string]any), m.cfg.Target, now); err != nil {
+			return nil, err
+		}
 	}
 
 	blockers := []string{}
