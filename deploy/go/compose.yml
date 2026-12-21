@@ -7,7 +7,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/go/Dockerfile.server
-    image: stockai-go-server:4.1.0
+    image: stockai-go-server:4.1.1
     restart: unless-stopped
     init: true
     stop_grace_period: 16m
@@ -45,7 +45,7 @@ services:
     build:
       context: ../..
       dockerfile: deploy/go/Dockerfile.hub
-    image: stockai-go-hub:4.1.0
+    image: stockai-go-hub:4.1.1
     restart: unless-stopped
     init: true
     env_file: ${STOCKAI_HUB_ENV_FILE:-.env.hub}

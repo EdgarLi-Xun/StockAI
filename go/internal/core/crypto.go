@@ -93,6 +93,35 @@ func LoadKeyring(path string) (*Keyring, error) {
 	return &Keyring{Path: path, Active: disk.Active, Keys: keys}, nil
 }
 
+// LegacyUpgradeStateKey returns the Python 3.2 upgrade HMAC key: the lowest-version master key.
+func (k *Keyring) LegacyUpgradeStateKey() []byte {
+	if k == nil || len(k.Keys) == 0 {
+		return nil
+	}
+	minVer := 0
+	first := true
+	for ver := range k.Keys {
+		if first || ver < minVer {
+			minVer = ver
+			first = false
+		}
+	}
+	return append([]byte(nil), k.Keys[minVer]...)
+}
+
+// DerivedUpgradeStateKey returns the Go 4.x upgrade HMAC key derived from the active master key.
+func (k *Keyring) DerivedUpgradeStateKey() []byte {
+	if k == nil {
+		return nil
+	}
+	active, ok := k.Keys[k.Active]
+	if !ok {
+		return nil
+	}
+	sum := sha256.Sum256(append([]byte("stockai-upgrades-state:"), active...))
+	return append([]byte(nil), sum[:]...)
+}
+
 // CreateKeyring generates a new master key file without overwriting an existing one.
 func CreateKeyring(path string) (*Keyring, error) {
 	if _, err := os.Stat(path); err == nil {

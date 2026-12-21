@@ -220,10 +220,9 @@ func (s *Server) registerCoreRoutes() {
 			s.writeErr(w, err)
 			return
 		}
+		// Wails on Windows folds repeated Set-Cookie headers into one comma-joined value,
+		// so each response must emit at most one cookie.
 		s.setCookie(w, s.RT.Cfg.CSRFCookieName(), val, false, ttl)
-		if sess == "" {
-			s.setCookie(w, s.RT.Cfg.SessionCookieName(), "", true, -1)
-		}
 		writeJSON(w, http.StatusOK, map[string]any{"csrf_token": val})
 	})
 
@@ -277,7 +276,6 @@ func (s *Server) registerCoreRoutes() {
 			return err
 		})
 		s.setCookie(w, s.RT.Cfg.SessionCookieName(), "", true, -1)
-		s.setCookie(w, s.RT.Cfg.CSRFCookieName(), "", false, -1)
 		writeJSON(w, http.StatusOK, map[string]any{"success": true})
 	})
 

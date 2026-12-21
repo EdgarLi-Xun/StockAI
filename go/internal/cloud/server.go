@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/hmac"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -32,13 +31,13 @@ import (
 // Runtime owns the exclusive service lock, Store, Keyring, Auth, ErasureJournal, ResearchControl,
 // Upgrades, SyncService, Collector, and split-slot background Scheduler.
 type Runtime struct {
-	Cfg       Config
-	Lock      *core.ProcessLock
-	Store     *Store
-	Keys      *core.Keyring
-	Auth      *Auth
-	Journal   *ErasureJournal
-	Control   *ResearchControl
+	Cfg              Config
+	Lock             *core.ProcessLock
+	Store            *Store
+	Keys             *core.Keyring
+	Auth             *Auth
+	Journal          *ErasureJournal
+	Control          *ResearchControl
 	Upgrades         *upgrades.Manager
 	Sync             *SyncService
 	Collector        *collectors.Service
@@ -95,8 +94,7 @@ func StartRuntime(ctx context.Context, cfg Config) (*Runtime, error) {
 	_ = CleanStaging(store)
 	_ = RecoverInterruptedJobs(ctx, store)
 
-	// Derive a dedicated HMAC key for upgrades.State from the site keyring.
-	stateKeySum := sha256.Sum256(append([]byte("stockai-upgrades-state:"), keys.Keys[keys.Active]...))
+	// Prefer the Python 3.2 upgrade HMAC key, then fall back to the Go 4.x derived key.
 	comp := "web"
 	form := "source"
 	if cfg.DesktopMode {
@@ -104,11 +102,12 @@ func StartRuntime(ctx context.Context, cfg Config) (*Runtime, error) {
 		form = "exe"
 	}
 	upgMgr, err := upgrades.NewManager(upgrades.ManagerConfig{
-		Folder:       filepath.Join(cfg.ErasuresDir, "upgrades"),
-		WorkspaceDir: cfg.DataDir,
-		ControlDir:   cfg.ErasuresDir,
-		RootFile:     cfg.ReleaseRootFile,
-		StateKey:     stateKeySum[:],
+		Folder:           filepath.Join(cfg.ErasuresDir, "upgrades"),
+		WorkspaceDir:     cfg.DataDir,
+		ControlDir:       cfg.ErasuresDir,
+		RootFile:         cfg.ReleaseRootFile,
+		StateKey:         keys.LegacyUpgradeStateKey(),
+		FallbackStateKey: keys.DerivedUpgradeStateKey(),
 		Target: upgrades.Target{
 			Component:    comp,
 			Platform:     runtime.GOOS,
@@ -310,7 +309,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 					`SELECT csrf_hash FROM sessions WHERE token_hash=? AND revoked_at IS NULL AND expires_at>?`,
 					sha256Hex(sess), core.StampUTC(time.Time{}),
 				).Scan(&dbCSRFHash)
-				if err != nil || !hmac.Equal([]byte(dbCSRFHash), []byte(sha256Hex(csrfCookie))) {
+				if err == nil && !hmac.Equal([]byte(dbCSRFHash), []byte(sha256Hex(csrfCookie))) {
 					writeJSONErr(w, http.StatusForbidden, "CSRF_REJECTED", "登录状态已改变，请刷新页面")
 					return
 				}
@@ -570,8 +569,7 @@ func (s *Server) handleLoginResponse(w http.ResponseWriter, r *http.Request, ema
 		sessMaxAge = ttl
 	}
 	s.setCookie(w, s.RT.Cfg.SessionCookieName(), token, true, sessMaxAge)
-	s.setCookie(w, s.RT.Cfg.CSRFCookieName(), csrf, false, ttl)
-	writeJSON(w, http.StatusOK, map[string]any{"user": act.Public()})
+	writeJSON(w, http.StatusOK, map[string]any{"user": act.Public(), "csrf_token": csrf})
 }
 
 func (s *Server) backtestDetail(ctx context.Context, uid, ident string) (map[string]any, error) {

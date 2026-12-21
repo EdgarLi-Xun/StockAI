@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"reflect"
 	"sort"
@@ -259,6 +260,206 @@ func writePythonFloat(buf *bytes.Buffer, v float64, bitSize int) error {
 	}
 	buf.WriteString(s)
 	return nil
+}
+
+type orderedKind int
+
+const (
+	orderedNull orderedKind = iota
+	orderedBool
+	orderedNumber
+	orderedString
+	orderedArray
+	orderedObject
+)
+
+// OrderedJSON is a decoded JSON value that preserves object key insertion order.
+// Python 3.7+ json.loads keeps that order, and backend json_text() dumps it without sort_keys.
+type OrderedJSON struct {
+	kind    orderedKind
+	boolVal bool
+	num     json.Number
+	str     string
+	arr     []*OrderedJSON
+	keys    []string
+	obj     map[string]*OrderedJSON
+}
+
+// DecodeOrderedJSON parses JSON while preserving object key insertion order and numeric literals.
+func DecodeOrderedJSON(raw []byte) (*OrderedJSON, error) {
+	dec := json.NewDecoder(bytes.NewReader(bytes.TrimSpace(raw)))
+	dec.UseNumber()
+	val, err := decodeOrderedValue(dec)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("trailing json")
+		}
+		return nil, err
+	}
+	return val, nil
+}
+
+func decodeOrderedValue(dec *json.Decoder) (*OrderedJSON, error) {
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, err
+	}
+	switch t := tok.(type) {
+	case json.Delim:
+		switch t {
+		case '{':
+			out := &OrderedJSON{kind: orderedObject, obj: map[string]*OrderedJSON{}}
+			for dec.More() {
+				keyTok, err := dec.Token()
+				if err != nil {
+					return nil, err
+				}
+				key, ok := keyTok.(string)
+				if !ok {
+					return nil, errors.New("json object key must be a string")
+				}
+				child, err := decodeOrderedValue(dec)
+				if err != nil {
+					return nil, err
+				}
+				if _, exists := out.obj[key]; !exists {
+					out.keys = append(out.keys, key)
+				}
+				out.obj[key] = child
+			}
+			end, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			if delim, ok := end.(json.Delim); !ok || delim != '}' {
+				return nil, errors.New("json object is not closed")
+			}
+			return out, nil
+		case '[':
+			out := &OrderedJSON{kind: orderedArray}
+			for dec.More() {
+				child, err := decodeOrderedValue(dec)
+				if err != nil {
+					return nil, err
+				}
+				out.arr = append(out.arr, child)
+			}
+			end, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			if delim, ok := end.(json.Delim); !ok || delim != ']' {
+				return nil, errors.New("json array is not closed")
+			}
+			return out, nil
+		default:
+			return nil, fmt.Errorf("unexpected json delimiter %q", t)
+		}
+	case nil:
+		return &OrderedJSON{kind: orderedNull}, nil
+	case bool:
+		return &OrderedJSON{kind: orderedBool, boolVal: t}, nil
+	case json.Number:
+		return &OrderedJSON{kind: orderedNumber, num: t}, nil
+	case string:
+		return &OrderedJSON{kind: orderedString, str: t}, nil
+	default:
+		return nil, fmt.Errorf("unsupported json token %T", tok)
+	}
+}
+
+// WithoutKey returns a shallow copy of an object without the named key, keeping remaining order.
+func (v *OrderedJSON) WithoutKey(key string) *OrderedJSON {
+	if v == nil || v.kind != orderedObject {
+		return v
+	}
+	out := &OrderedJSON{kind: orderedObject, obj: make(map[string]*OrderedJSON, len(v.obj))}
+	for _, k := range v.keys {
+		if k == key {
+			continue
+		}
+		out.keys = append(out.keys, k)
+		out.obj[k] = v.obj[k]
+	}
+	return out
+}
+
+// StringField returns a top-level object string field.
+func (v *OrderedJSON) StringField(key string) (string, bool) {
+	if v == nil || v.kind != orderedObject {
+		return "", false
+	}
+	child, ok := v.obj[key]
+	if !ok || child == nil || child.kind != orderedString {
+		return "", false
+	}
+	return child.str, true
+}
+
+// CompactJSON encodes the value like Python json.dumps(..., ensure_ascii=False, separators=(",", ":")).
+// Object keys stay in insertion order.
+func (v *OrderedJSON) CompactJSON() ([]byte, error) {
+	var buf bytes.Buffer
+	if err := v.writeCompact(&buf); err != nil {
+		return nil, err
+	}
+	return buf.Bytes(), nil
+}
+
+func (v *OrderedJSON) writeCompact(buf *bytes.Buffer) error {
+	if v == nil {
+		buf.WriteString("null")
+		return nil
+	}
+	switch v.kind {
+	case orderedNull:
+		buf.WriteString("null")
+		return nil
+	case orderedBool:
+		if v.boolVal {
+			buf.WriteString("true")
+		} else {
+			buf.WriteString("false")
+		}
+		return nil
+	case orderedNumber:
+		return writeCanonical(buf, v.num)
+	case orderedString:
+		return writeJSONString(buf, v.str)
+	case orderedArray:
+		buf.WriteByte('[')
+		for i, item := range v.arr {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			if err := item.writeCompact(buf); err != nil {
+				return err
+			}
+		}
+		buf.WriteByte(']')
+		return nil
+	case orderedObject:
+		buf.WriteByte('{')
+		for i, k := range v.keys {
+			if i > 0 {
+				buf.WriteByte(',')
+			}
+			if err := writeJSONString(buf, k); err != nil {
+				return err
+			}
+			buf.WriteByte(':')
+			if err := v.obj[k].writeCompact(buf); err != nil {
+				return err
+			}
+		}
+		buf.WriteByte('}')
+		return nil
+	default:
+		return errors.New("invalid ordered json value")
+	}
 }
 
 // CompactJSON encodes value without HTML escaping and without extra whitespace,

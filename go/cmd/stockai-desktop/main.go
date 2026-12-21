@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -410,12 +409,12 @@ func runUpgradeHelper(argv []string) {
 		fmt.Fprintln(os.Stderr, "加载主密钥失败:", err)
 		os.Exit(1)
 	}
-	stateKeySum := sha256.Sum256(append([]byte("stockai-upgrades-state:"), keys.Keys[keys.Active]...))
 	mgr, err := upgrades.NewManager(upgrades.ManagerConfig{
-		Folder:       filepath.Join(ctrlDir, "upgrades"),
-		WorkspaceDir: dataDir,
-		ControlDir:   ctrlDir,
-		StateKey:     stateKeySum[:],
+		Folder:           filepath.Join(ctrlDir, "upgrades"),
+		WorkspaceDir:     dataDir,
+		ControlDir:       ctrlDir,
+		StateKey:         keys.LegacyUpgradeStateKey(),
+		FallbackStateKey: keys.DerivedUpgradeStateKey(),
 		Target: upgrades.Target{
 			Component:    "desktop",
 			Platform:     runtime.GOOS,

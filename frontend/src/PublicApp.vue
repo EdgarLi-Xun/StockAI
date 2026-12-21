@@ -166,6 +166,7 @@ async function completeLogin(response:any) {
     else if(savedCredentials.value)await clearSavedLogin()
   } catch { message='已登录，但账号密码未能保存，请稍后重试。' }
   finally { form.value.password='' }
+  await api('/auth/csrf')
   await enterWorkspace()
   if(message)notice.value=message
 }

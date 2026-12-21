@@ -169,13 +169,7 @@ func (j *ErasureJournal) verifyLocked() ([]ErasureEvent, error) {
 	if !okSig || !okSite || !okSeq || !okChain || !okVer {
 		return nil, errors.New("注销记录的站点或签名校验失败")
 	}
-	delete(head, "signature")
-	headCanon, err := core.CanonicalJSON(head)
-	if err != nil {
-		return nil, errors.New("注销记录的站点或签名校验失败")
-	}
-	expectedHeadSig, err := j.Keys.Sign(string(headCanon), headKeyVer)
-	if err != nil || siteID != j.Store.SiteID || !hmac.Equal([]byte(headSig), []byte(expectedHeadSig)) {
+	if siteID != j.Store.SiteID || !verifySignedControlObject(j.Keys, headRaw, head, headSig, headKeyVer) {
 		return nil, errors.New("注销记录的站点或签名校验失败")
 	}
 
@@ -411,13 +405,7 @@ func RecoverSwap(cfg Config, keys *core.Keyring) error {
 	if !okSig || !okVer || !okSite || !okT || !okO || !okP {
 		return errors.New("离线切换记录签名无效，拒绝启动")
 	}
-	delete(val, "signature")
-	canon, err := core.CanonicalJSON(val)
-	if err != nil {
-		return errors.New("离线切换记录签名无效，拒绝启动")
-	}
-	expectedSig, err := keys.Sign(string(canon), keyVer)
-	if err != nil || !hmac.Equal([]byte(sig), []byte(expectedSig)) {
+	if !verifySignedControlObject(keys, raw, val, sig, keyVer) {
 		return errors.New("离线切换记录签名无效，拒绝启动")
 	}
 
@@ -688,13 +676,7 @@ func (rc *ResearchControl) Verify() (usageCount int, deletionCount int, err erro
 	if !okSig || !okSite || !okSeq || !okChain || !okVer {
 		return 0, 0, errors.New("研究权威记录签名或站点无效")
 	}
-	delete(head, "signature")
-	canon, err := core.CanonicalJSON(head)
-	if err != nil {
-		return 0, 0, errors.New("研究权威记录签名或站点无效")
-	}
-	expectedHeadSig, err := rc.Keys.Sign(string(canon), headVer)
-	if err != nil || site != rc.Store.SiteID || !hmac.Equal([]byte(headSig), []byte(expectedHeadSig)) {
+	if site != rc.Store.SiteID || !verifySignedControlObject(rc.Keys, headRaw, head, headSig, headVer) {
 		return 0, 0, errors.New("研究权威记录签名或站点无效")
 	}
 
@@ -712,7 +694,7 @@ func (rc *ResearchControl) Verify() (usageCount int, deletionCount int, err erro
 			return err
 		}
 		type ledgerRow struct {
-			seq, ver                 int
+			seq, ver               int
 			previous, payload, sig string
 		}
 		var all []ledgerRow
@@ -1084,6 +1066,36 @@ func parseNonNegInt64(v any) (int64, bool) {
 	default:
 		return 0, false
 	}
+}
+
+// verifySignedControlObject accepts both Go CanonicalJSON signatures and legacy
+// Python json_text() signatures that keep the original object key order.
+func verifySignedControlObject(keys *core.Keyring, raw []byte, obj map[string]any, signature string, keyVer int) bool {
+	if keys == nil || signature == "" {
+		return false
+	}
+	unsigned := make(map[string]any, len(obj))
+	for k, v := range obj {
+		if k == "signature" {
+			continue
+		}
+		unsigned[k] = v
+	}
+	if canon, err := core.CanonicalJSON(unsigned); err == nil {
+		if expected, err := keys.Sign(string(canon), keyVer); err == nil && hmac.Equal([]byte(signature), []byte(expected)) {
+			return true
+		}
+	}
+	ordered, err := core.DecodeOrderedJSON(raw)
+	if err != nil {
+		return false
+	}
+	legacy, err := ordered.WithoutKey("signature").CompactJSON()
+	if err != nil {
+		return false
+	}
+	expected, err := keys.Sign(string(legacy), keyVer)
+	return err == nil && hmac.Equal([]byte(signature), []byte(expected))
 }
 
 func parseIntAny(v any) (int, bool) {

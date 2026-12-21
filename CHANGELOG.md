@@ -1,5 +1,16 @@
 # 更新记录
 
+## [4.1.1] - 2026-12-21
+
+- **旧版工作区可启动**：桌面端校验 Python 3.2 工作区时，同时接受按写入顺序签名的注销/研究/切换锚点，以及 Go 排序后的签名。
+- **升级状态密钥兼容**：打开升级记录时优先使用 Python 版最低编号主密钥，必要时再回退到 Go 4.x 派生密钥。
+- **桌面窗口可登录**：认证接口每次最多下发一条 `Set-Cookie`，避免 Wails 在 Windows 上拼接多条 Cookie 后导致桌面登录提示「请刷新页面后重试」；登录成功后再刷新 CSRF。
+
+### 发布说明
+
+- 发布 `StockAI-4.1.1-Setup.exe`（附 `.sha256` 与 `.build.json`）及 Linux amd64 静态二进制 `stockai-server-linux-amd64`、`stockai-hub-linux-amd64`（附 `.sha256` 与 `linux-amd64.build.json`）。
+- 沿用每用户安装路径 `%LOCALAPPDATA%\Programs\StockAI` 与原工作区 `%LOCALAPPDATA%\StockAI\workspace`。
+
 ## [4.1.0] - 2026-12-19
 
 - **在线自动更新闭环**：桌面端接通 GitHub Releases 检查、`.sha256` 严格校验、流式下载（含进度与取消）、缓存清理及 `runUpgradeHelper` 静默暂存/探针/原子切换重启全链路，并接入在途任务与未保存草稿阻断检查。

@@ -213,6 +213,7 @@ func TestCloudServerBlackBoxE2EAndIsolation(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("admin login failed: %d %s", resp.StatusCode, string(body))
 	}
+	adminC.fetchCSRF()
 
 	// 4. Admin creates invitation -> User B registers -> decrypt verification token from mail_outbox -> verify -> login.
 	resp, body = adminC.do(http.MethodPost, "/api/admin/invitations", map[string]any{}, nil)
@@ -253,6 +254,7 @@ func TestCloudServerBlackBoxE2EAndIsolation(t *testing.T) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("user B login failed: %d %s", resp.StatusCode, string(body))
 	}
+	userC.fetchCSRF()
 
 	// 5. Role isolation: User B cannot call admin endpoints.
 	resp, body = userC.do(http.MethodGet, "/api/admin/users", nil, nil)
@@ -273,7 +275,7 @@ func TestCloudServerBlackBoxE2EAndIsolation(t *testing.T) {
 		d := baseDay.AddDate(0, 0, i)
 		p := 7.0 + float64(i%12)*0.08
 		bars = append(bars, map[string]any{
-			"ts": d.Format("2006-01-02") + "T15:00:00+08:00",
+			"ts":   d.Format("2006-01-02") + "T15:00:00+08:00",
 			"open": p, "high": p + 0.15, "low": p - 0.10, "close": p + 0.05,
 			"volume": 500000.0, "amount": 4000000.0, "adjustment": "none", "quality": "valid",
 			"source_url": "https://www.sse.com.cn/market/price",
@@ -609,4 +611,37 @@ func TestCloudServer20ConcurrentUsersStress(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("20-user concurrent API + WAL reads + 20 parallel CPU backtest experiments completed with 0 errors in %v", time.Since(started))
+}
+
+func TestAuthCookieResponsesEmitSingleSetCookie(t *testing.T) {
+	_, _, ts, cfg, _ := newTestCloudServer(t, false)
+	client := newAPIClient(t, ts.URL)
+
+	resp, body := client.do(http.MethodGet, "/api/auth/csrf", nil, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("csrf failed: %d %s", resp.StatusCode, string(body))
+	}
+	if got := resp.Header.Values("Set-Cookie"); len(got) != 1 || !strings.Contains(got[0], cfg.CSRFCookieName()+"=") {
+		t.Fatalf("csrf must emit one CSRF cookie, got %#v", got)
+	}
+
+	client.fetchCSRF()
+	resp, body = client.do(http.MethodPost, "/api/auth/login", map[string]any{
+		"email": "admin@example.com", "password": "AdminPass-2026-Strong!", "remember": false,
+	}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("login failed: %d %s", resp.StatusCode, string(body))
+	}
+	if got := resp.Header.Values("Set-Cookie"); len(got) != 1 || !strings.Contains(got[0], cfg.SessionCookieName()+"=") {
+		t.Fatalf("login must emit one session cookie, got %#v", got)
+	}
+
+	client.fetchCSRF()
+	resp, body = client.do(http.MethodPost, "/api/auth/logout", map[string]any{}, nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("logout failed: %d %s", resp.StatusCode, string(body))
+	}
+	if got := resp.Header.Values("Set-Cookie"); len(got) != 1 || !strings.Contains(got[0], cfg.SessionCookieName()+"=") {
+		t.Fatalf("logout must emit one session cookie, got %#v", got)
+	}
 }

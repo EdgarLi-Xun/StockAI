@@ -66,6 +66,7 @@ type ManagerConfig struct {
 	HTTPClient           *http.Client
 	AllowLoopbackForTest bool
 	StateKey             []byte
+	FallbackStateKey     []byte
 	Target               Target
 	Checkpoints          CheckpointManager
 	OnMaintenance        func(enabled bool) error
@@ -81,6 +82,12 @@ type Manager struct {
 // NewManager opens the HMAC-chained upgrade state and initializes default settings if absent.
 func NewManager(cfg ManagerConfig) (*Manager, error) {
 	st, err := NewState(cfg.Folder, cfg.StateKey)
+	if err != nil && len(cfg.FallbackStateKey) > 0 && isUpgradeStateAuthError(err) {
+		st, err = NewState(cfg.Folder, cfg.FallbackStateKey)
+		if err == nil {
+			cfg.StateKey = append([]byte(nil), cfg.FallbackStateKey...)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +107,14 @@ func NewManager(cfg ManagerConfig) (*Manager, error) {
 		}
 	}
 	return &Manager{cfg: cfg, State: st}, nil
+}
+
+func isUpgradeStateAuthError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := err.Error()
+	return msg == "升级锚点签名无效" || msg == "升级状态链损坏"
 }
 
 func (m *Manager) lock() (*core.ProcessLock, error) {
