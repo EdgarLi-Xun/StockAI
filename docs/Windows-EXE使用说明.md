@@ -1,8 +1,8 @@
 # StockAI 桌面与 Web 共用版
 
-当前版本为 **4.1.1**（2026-12-21，Go + Wails v2 自包含版）。下载 `StockAI-4.1.1-Setup.exe`，并核对同名 `.exe.sha256`。安装后的桌面程序与附属 Web 共用工作区，同步、独立 Hub、远程客户端及升级操作见 [同步与升级使用说明](使用说明-同步与升级.md)。先前预览版、3.2 与 2.0.0 的验收记录保留，本次重构详见 [验收报告-Go与Wails全量重构.md](验收报告-Go与Wails全量重构.md) 与仓库根目录的更新记录。
+当前版本为 **4.1.2**（2026-12-21，Go + Wails v2 自包含版）。下载 `StockAI-4.1.2-Setup.exe`，并核对同名 `.exe.sha256`。安装后的桌面程序与附属 Web 共用工作区，同步、独立 Hub、远程客户端及升级操作见 [同步与升级使用说明](使用说明-同步与升级.md)。先前预览版、3.2 与 2.0.0 的验收记录保留，本次重构详见 [验收报告-Go与Wails全量重构.md](验收报告-Go与Wails全量重构.md) 与仓库根目录的更新记录。
 
-运行 `StockAI-4.1.1-Setup.exe` 安装到当前 Windows 用户，然后从开始菜单打开 StockAI。安装位置是 `%LOCALAPPDATA%\Programs\StockAI`（仅 3 个文件：主程序与卸载器）。程序采用纯 Go 单二进制 + Windows 系统 WebView2，内嵌前端页面、帮助知识库、SQLite 3.54.1 与原生 `age` 加密备份能力，不需要另装 Python、Node.js、Qt 或外部 `age.exe`。适用于 Windows 10/11 x64，安装不要求管理员权限；从旧版覆盖或应用内升级自动保留 `%LOCALAPPDATA%\StockAI\workspace` 全部研究资料，并自动清理旧版残留目录。
+运行 `StockAI-4.1.2-Setup.exe` 安装到当前 Windows 用户，然后从开始菜单打开 StockAI。安装位置是 `%LOCALAPPDATA%\Programs\StockAI`（仅 3 个文件：主程序与卸载器）。程序采用纯 Go 单二进制 + Windows 系统 WebView2，内嵌前端页面、帮助知识库、SQLite 3.54.1 与原生 `age` 加密备份能力，不需要另装 Python、Node.js、Qt 或外部 `age.exe`。适用于 Windows 10/11 x64，安装不要求管理员权限；从旧版覆盖或应用内升级自动保留 `%LOCALAPPDATA%\StockAI\workspace` 全部研究资料，并自动清理旧版残留目录。
 
 首次打开后在页面创建本机账号；无需邀请码或验证邮件。账号、模型配置、自选、报告、提醒、日志和实验在桌面与 Web 中共享。模型仍需本人安装 Ollama、启动本机 OpenAI 兼容服务（如 Strata），或配置个人服务商凭据；安装包不包含模型权重、凭据或示例交易行情。
 

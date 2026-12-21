@@ -1,5 +1,14 @@
 # 更新记录
 
+## [4.1.2] - 2026-12-21
+
+- **通知面板可关闭**：通知标题栏增加关闭按钮；按 Esc 或点面板外也会收起。列表滚动时标题栏停在顶部，关闭按钮保持可见。
+
+### 发布说明
+
+- 发布 `StockAI-4.1.2-Setup.exe`（附 `.sha256` 与 `.build.json`）及 Linux amd64 静态二进制 `stockai-server-linux-amd64`、`stockai-hub-linux-amd64`（附 `.sha256` 与 `linux-amd64.build.json`）。
+- 沿用每用户安装路径 `%LOCALAPPDATA%\Programs\StockAI` 与原工作区 `%LOCALAPPDATA%\StockAI\workspace`。
+
 ## [4.1.1] - 2026-12-21
 
 - **旧版工作区可启动**：桌面端校验 Python 3.2 工作区时，同时接受按写入顺序签名的注销/研究/切换锚点，以及 Go 排序后的签名。

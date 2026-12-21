@@ -216,6 +216,20 @@ async function markNotificationsRead() {
   }
 }
 watch(showNotifications, open => { if (!open) notificationError.value = '' })
+// 收起通知面板。
+function closeNotifications() { showNotifications.value = false }
+// 点在面板和铃铛以外时收起通知，铃铛仍按原来的方式开关。
+function onNotificationPointerDown(event: PointerEvent) {
+  if (!showNotifications.value) return
+  const target = event.target
+  if (target instanceof Element && target.closest('.notification-panel, .notification-button')) return
+  closeNotifications()
+}
+// 通知打开时用 Esc 收起。确认框或编辑弹窗开着时，先留给它们处理。
+function onNotificationKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || !showNotifications.value || modal.value || confirmText.value) return
+  closeNotifications()
+}
 // 打开 15 分或 60 分时去拉新 K 线，拉完再重画。日 K 和周 K 不在这里更新。
 async function refreshMinuteChart() {
   const id = detailId.value, tf = timeframe.value
@@ -556,8 +570,10 @@ onDeactivated(() => { workspaceActive = false; resumePoll = true; stopPolling() 
 onActivated(() => { workspaceActive = true; if (!ready.value) return; startPolling(); if (resumePoll) { resumePoll = false; void pollLive() } })
 // 监听浏览器历史导航，使页面选择与地址哈希保持一致。
 onMounted(() => window.addEventListener('hashchange', syncHash))
+// 通知面板打开后，监听点击外部与 Esc，便于关掉这块浮层。
+onMounted(() => { window.addEventListener('pointerdown', onNotificationPointerDown); window.addEventListener('keydown', onNotificationKeydown) })
 // 卸载时清理计时器和事件监听，并完成未结束的确认流程。
-onBeforeUnmount(() => { stopPolling(); clearTimeout(toastTimer); window.removeEventListener('hashchange', syncHash); window.removeEventListener('visibilitychange', onPageVisible); settleConfirm(false); ++detailRead; ++indexRead; ++reportArchiveRead; ++backtestRun; backtestPending.value = null; closeReport(); emit('security-context',null) })
+onBeforeUnmount(() => { stopPolling(); clearTimeout(toastTimer); window.removeEventListener('hashchange', syncHash); window.removeEventListener('visibilitychange', onPageVisible); window.removeEventListener('pointerdown', onNotificationPointerDown); window.removeEventListener('keydown', onNotificationKeydown); settleConfirm(false); ++detailRead; ++indexRead; ++reportArchiveRead; ++backtestRun; backtestPending.value = null; closeReport(); emit('security-context',null) })
 </script>
 
 <template>
@@ -578,7 +594,7 @@ onBeforeUnmount(() => { stopPolling(); clearTimeout(toastTimer); window.removeEv
     </aside>
     <div class="main-shell">
       <header v-if="!props.publicMode" class="topbar"><div class="breadcrumbs"><button class="icon-button mobile-menu" @click="sidebarOpen = true" aria-label="打开导航" :aria-expanded="sidebarOpen" aria-controls="workspace-navigation"><Menu :size="20" /></button><span>研究空间</span><ChevronRight :size="13" /><strong>{{ title }}</strong></div><div class="topbar-right"><span class="local-pill"><span class="status-dot"></span> {{ props.publicMode ? '个人工作台' : '本地运行' }}</span><span class="top-divider"></span><button class="icon-button notification-button" aria-label="通知" @click="showNotifications = !showNotifications"><Bell :size="18" /><i v-if="dashboard?.notifications.some((n: any) => !n.read)"></i></button><span class="user-avatar">{{ role === 'admin' ? '研' : '阅' }}</span></div></header>
-      <div v-if="showNotifications" class="notification-panel panel"><div class="panel-heading"><h3>通知</h3><button type="button" class="text-button" :disabled="markingNotifications || !unreadNoticeCount" @click="markNotificationsRead">{{ markingNotifications ? '标记中' : '全部已读' }}</button></div><p v-if="notificationError" class="notification-error" role="alert">{{ notificationError }}</p><p v-if="!dashboard?.notifications.length" class="muted">暂无通知</p><div v-for="n in dashboard?.notifications" :key="n.id" :class="['notification-item', { unread: !n.read }]"><strong>{{ n.message }}</strong><small>{{ dt(n.ts) }}</small></div></div>
+      <div v-if="showNotifications" class="notification-panel panel" role="dialog" aria-label="通知"><div class="panel-heading"><h3>通知</h3><div class="notification-heading-actions"><button type="button" class="text-button" :disabled="markingNotifications || !unreadNoticeCount" @click="markNotificationsRead">{{ markingNotifications ? '标记中' : '全部已读' }}</button><button type="button" class="icon-button" aria-label="关闭通知" @click="closeNotifications"><X :size="17" /></button></div></div><p v-if="notificationError" class="notification-error" role="alert">{{ notificationError }}</p><p v-if="!dashboard?.notifications.length" class="muted">暂无通知</p><div v-for="n in dashboard?.notifications" :key="n.id" :class="['notification-item', { unread: !n.read }]"><strong>{{ n.message }}</strong><small>{{ dt(n.ts) }}</small></div></div>
       <main class="content">
         <div v-if="error" class="error-banner" role="alert"><CircleHelp :size="17" /><span>{{ error }}</span><button class="icon-button" @click="error = ''" aria-label="关闭错误"><X :size="15" /></button></div>
         <div v-if="!detailId" class="page-heading"><div><div :class="['eyebrow', { 'page-kicker': page === 'dashboard' }]">{{ page === 'dashboard' ? '研究简报' : '研究空间' }}</div><h1>{{ page === 'dashboard' ? dashboardBrief.title : title }}</h1><p>{{ page === 'dashboard' ? dateText + ' · ' + dashboardBrief.lead : page === 'watchlist' ? '持仓优先。核验未过的证券不进入候选。' : page === 'metals' ? '现货报价、金银比与关联资产。' : page === 'simulation' ? '虚拟资金、持仓与委托。不连接真实证券账户。' : page === 'backtest' ? '历史数据回测与策略表现。' : page === 'reports' ? '已保存的研究报告与原始资料。' : page === 'jobs' ? '任务进度、执行日志与计划。' : page === 'settings' ? '配置本地模型、数据规则与研究环境。' : page === 'review' ? '回看已保存的研究、交易与策略实验。' : page === 'ideas' ? '一行一条想法。池子是空的时候不开始评审。' : '价格、证据与风险，一起看。' }}</p></div><div class="heading-actions"><button v-if="props.publicMode" class="icon-button notification-button" aria-label="通知" :aria-expanded="showNotifications" @click="showNotifications=!showNotifications"><Bell :size="18"/><i v-if="dashboard?.notifications.some((n: any)=>!n.read)"></i></button><template v-if="['dashboard', 'candidates', 'reports', 'review'].includes(page)"><button v-if="canMaintain" class="secondary" :disabled="busy" @click="runJob('sync')"><RefreshCw :size="15" />同步数据</button><button class="primary" :disabled="busy || !canEdit" @click="runJob(page === 'review' || reportMode === 'full' ? 'full' : 'standard')"><FileText :size="15" />{{ page === 'review' || reportMode === 'full' ? '生成深度复盘' : '生成研究报告' }}</button></template><button v-else-if="page === 'watchlist'" class="primary" :disabled="!canEdit" @click="openModal('add', { symbol: '', market: 'SZ', name: '待核验', asset_class: 'stock', group_name: '我的自选' })"><Plus :size="16" />添加证券</button><button v-else-if="(page === 'metals' || page === 'market') && canMaintain" class="secondary" :disabled="busy" @click="runJob(page === 'metals' ? 'metals' : 'sync')"><RefreshCw :size="15" />同步行情</button><button v-else-if="page === 'simulation'" class="primary" :disabled="!canEdit" @click="prepareOrder()"><Plus :size="16" />模拟委托</button><button v-else-if="page === 'settings'" class="primary" :disabled="busy || !canEdit" @click="saveSettings"><Check :size="16" />保存设置</button></div></div>
