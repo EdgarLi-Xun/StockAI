@@ -18,7 +18,7 @@ import (
 )
 
 // Version is the canonical StockAI Cloud / Desktop release version.
-const Version = "4.1.2"
+const Version = "4.1.3"
 
 // StrategyVersion matches backend/config.py STRATEGY_VERSION.
 const StrategyVersion = "stockai-ma-rsi-vol/1.0"

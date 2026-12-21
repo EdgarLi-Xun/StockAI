@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -409,6 +410,18 @@ func runUpgradeHelper(argv []string) {
 		fmt.Fprintln(os.Stderr, "加载主密钥失败:", err)
 		os.Exit(1)
 	}
+	store, err := cloud.OpenStore(context.Background(), cloud.Config{
+		DataDir:     dataDir,
+		ErasuresDir: ctrlDir,
+		KeyFile:     keyFile,
+		DesktopMode: true,
+		DevMode:     true,
+	})
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "打开工作区失败:", err)
+		os.Exit(1)
+	}
+	defer func() { _ = store.Close() }()
 	mgr, err := upgrades.NewManager(upgrades.ManagerConfig{
 		Folder:           filepath.Join(ctrlDir, "upgrades"),
 		WorkspaceDir:     dataDir,
@@ -422,6 +435,16 @@ func runUpgradeHelper(argv []string) {
 			Form:         "exe",
 			Version:      cloud.Version,
 			Capabilities: map[string]int{"schema": 3, "api": 1, "sync": 1},
+		},
+		OnMaintenance: func(enabled bool) error {
+			val := "0"
+			if enabled {
+				val = "1"
+			}
+			return store.Pool.WriteTx(context.Background(), func(tx *sql.Tx) error {
+				_, err := tx.Exec(`UPDATE cloud_meta SET value=? WHERE key='maintenance'`, val)
+				return err
+			})
 		},
 	})
 	if err != nil {

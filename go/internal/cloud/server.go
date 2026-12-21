@@ -116,16 +116,7 @@ func StartRuntime(ctx context.Context, cfg Config) (*Runtime, error) {
 			Version:      Version,
 			Capabilities: map[string]int{"schema": 3, "api": 1, "sync": 1},
 		},
-		OnMaintenance: func(enabled bool) error {
-			val := "0"
-			if enabled {
-				val = "1"
-			}
-			return store.Pool.WriteTx(context.Background(), func(tx *sql.Tx) error {
-				_, err := tx.Exec(`UPDATE cloud_meta SET value=? WHERE key='maintenance'`, val)
-				return err
-			})
-		},
+		OnMaintenance: maintenanceCallback(store),
 		HasBlockers: func() []string {
 			var blockers []string
 			var jobs, mail, site int
@@ -148,6 +139,10 @@ func StartRuntime(ctx context.Context, cfg Config) (*Runtime, error) {
 		},
 	})
 	if err != nil {
+		_ = store.Close()
+		return nil, err
+	}
+	if err := clearFinishedUpgradeMaintenance(ctx, store, upgMgr); err != nil {
 		_ = store.Close()
 		return nil, err
 	}
@@ -186,6 +181,41 @@ func StartRuntime(ctx context.Context, cfg Config) (*Runtime, error) {
 		Collector: colSvc,
 		Scheduler: sched,
 	}, nil
+}
+
+// maintenanceCallback writes the cloud_meta maintenance flag used by the HTTP guard.
+func maintenanceCallback(store *Store) func(bool) error {
+	return func(enabled bool) error {
+		val := "0"
+		if enabled {
+			val = "1"
+		}
+		return store.Pool.WriteTx(context.Background(), func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE cloud_meta SET value=? WHERE key='maintenance'`, val)
+			return err
+		})
+	}
+}
+
+// clearFinishedUpgradeMaintenance reopens writes after a completed, failed, or cancelled upgrade.
+// In-flight and manual-recovery transactions keep maintenance on.
+func clearFinishedUpgradeMaintenance(ctx context.Context, store *Store, mgr *upgrades.Manager) error {
+	if store == nil || mgr == nil || !store.IsMaintenance(ctx) {
+		return nil
+	}
+	tx, err := mgr.Current()
+	if err != nil {
+		return err
+	}
+	if tx != nil {
+		st, _ := tx["status"].(string)
+		switch st {
+		case "succeeded", "rolled_back", "failed", "cancelled":
+		default:
+			return nil
+		}
+	}
+	return mgr.SetMaintenance(false)
 }
 
 // Close gracefully stops background workers, closes SQLite pools, and releases the exclusive service lock.

@@ -613,6 +613,31 @@ func TestCloudServer20ConcurrentUsersStress(t *testing.T) {
 	t.Logf("20-user concurrent API + WAL reads + 20 parallel CPU backtest experiments completed with 0 errors in %v", time.Since(started))
 }
 
+func TestStartRuntimeClearsFinishedUpgradeMaintenance(t *testing.T) {
+	rt, _, _, cfg, _ := newTestCloudServer(t, false)
+	if err := rt.Store.Pool.WriteTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE cloud_meta SET value='1' WHERE key='maintenance'`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !rt.Store.IsMaintenance(context.Background()) {
+		t.Fatal("expected maintenance to be on before restart")
+	}
+	if err := rt.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	restarted, err := StartRuntime(context.Background(), cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = restarted.Close() })
+	if restarted.Store.IsMaintenance(context.Background()) {
+		t.Fatal("finished upgrade leftover must not keep the site in maintenance")
+	}
+}
+
 func TestAuthCookieResponsesEmitSingleSetCookie(t *testing.T) {
 	_, _, ts, cfg, _ := newTestCloudServer(t, false)
 	client := newAPIClient(t, ts.URL)

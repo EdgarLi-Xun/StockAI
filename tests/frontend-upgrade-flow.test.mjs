@@ -206,3 +206,20 @@ test('upgrade headlines retain the current transaction state',()=>{
   assert.equal(headline({transaction:null}),'')
   assert.equal(headline({transaction:plan({status:'exit_requested'})}),'正在退出并交接升级')
 })
+
+test('settings page shows the running version instead of the preview placeholder',()=>{
+  const vue=readFileSync(new URL('../frontend/src/SystemSettings.vue',import.meta.url),'utf8')
+  assert.equal(vue.includes('3.2.0-preview.1'),false)
+  assert.match(vue,/StockAI \{\{ upgrade\?\.current_version\|\|version\|\|'' \}\}/)
+})
+
+test('upgrade status still loads when sync is blocked by maintenance',async()=>{
+  const c=client()
+  c.state.api=async path=>{
+    if(path==='/me/sync')throw Object.assign(new Error('版本维护中，请稍后重试；草稿和资料已保留'),{code:'MAINTENANCE'})
+    if(path==='/admin/upgrades')return {current_version:'4.1.2',form:'exe',check:{status:'up_to_date'},transaction:null}
+    return {}
+  }
+  await assert.rejects(()=>c.state.load(),/版本维护中/)
+  assert.equal(c.state.upgrade.value.current_version,'4.1.2')
+})

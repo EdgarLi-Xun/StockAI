@@ -1,18 +1,18 @@
-> 当前正式版：**4.1.2**（Go + Wails v2 自包含版），见 [下载发行包](https://github.com/EdgarLi-Xun/StockAI/releases/tag/v4.1.2)、[更新记录](CHANGELOG.md) 与 [重构验收报告](docs/验收报告-Go与Wails全量重构.md)。桌面版是每用户精简安装包（约 `8.1 MiB`，安装后仅 **3 个文件**，复用系统 WebView2，零 Python/Qt/V8 依赖），与本机 Web 共用同一份后台与工作区；旧版 Python 代码已完整归档于 Git 标签 `archive/python-v3.2.30`。
+> 当前正式版：**4.1.3**（Go + Wails v2 自包含版），见 [下载发行包](https://github.com/EdgarLi-Xun/StockAI/releases/tag/v4.1.3)、[更新记录](CHANGELOG.md) 与 [重构验收报告](docs/验收报告-Go与Wails全量重构.md)。桌面版是每用户精简安装包（约 `8.1 MiB`，安装后仅 **3 个文件**，复用系统 WebView2，零 Python/Qt/V8 依赖），与本机 Web 共用同一份后台与工作区；旧版 Python 代码已完整归档于 Git 标签 `archive/python-v3.2.30`。
 
 # StockAI
 
 股票与贵金属研究、AI 解释、模拟交易和历史回测工具。后端与桌面壳采用 **Go + Wails v2**（纯 Go 零 CGO，内嵌 SQLite `3.54.1` 与原生 `age` 加密），前端采用 **Vue 3 + TypeScript + ECharts**，支持 Windows 桌面与浏览器共用一套本地数据，也提供独立单二进制 Linux 公网多用户模式与同步 Hub。
 
-## Windows 桌面安装包（4.1.2）
+## Windows 桌面安装包（4.1.3）
 
-主交付为 **`StockAI-4.1.2-Setup.exe`**（约 `8.10 MiB`）。运行安装包后从开始菜单打开 StockAI，托盘或菜单「打开 Web 版」连接同一份本机后台与数据；包含研究工作台、项目助手、加密同步、在线自动更新与远程 HTTPS 独立窗口。不需要另装 Python、Node.js 或部署 Linux，也不要求管理员权限。程序装在 `%LOCALAPPDATA%\Programs\StockAI`。
+主交付为 **`StockAI-4.1.3-Setup.exe`**（约 `8.10 MiB`）。运行安装包后从开始菜单打开 StockAI，托盘或菜单「打开 Web 版」连接同一份本机后台与数据；包含研究工作台、项目助手、加密同步、在线自动更新与远程 HTTPS 独立窗口。不需要另装 Python、Node.js 或部署 Linux，也不要求管理员权限。程序装在 `%LOCALAPPDATA%\Programs\StockAI`。
 
 首次创建本机账号后即可使用；从旧版 `v3.2.x` 覆盖或应用内升级时，自动无损继承 `%LOCALAPPDATA%\StockAI\workspace` 全部研究数据、主密钥、备份身份与凭据。关闭窗口驻留托盘，选择「退出 StockAI」停止本机服务。
 
 **所有交易均为模拟；项目没有真实证券账户接入或实盘下单接口。**
 
-[下载当前正式版](https://github.com/EdgarLi-Xun/StockAI/releases/tag/v4.1.2) · [桌面版指南](docs/Windows-EXE使用说明.md) · [公网与 Hub 部署指南](deploy/go/README.md) · [打包说明](docs/打包说明.md) · [更新记录](CHANGELOG.md)
+[下载当前正式版](https://github.com/EdgarLi-Xun/StockAI/releases/tag/v4.1.3) · [桌面版指南](docs/Windows-EXE使用说明.md) · [公网与 Hub 部署指南](deploy/go/README.md) · [打包说明](docs/打包说明.md) · [更新记录](CHANGELOG.md)
 
 ![StockAI 本地版研究总览](docs/screenshots/dashboard.jpg)
 
@@ -33,13 +33,13 @@
 | | Windows 桌面版 | 独立 Web 研究站点 | 独立同步 Hub |
 | --- | --- | --- | --- |
 | 适用场景 | 自己在电脑上研究，桌面与本机 Web 共用数据 | 在 Linux 服务器上供多个用户分别使用 | 为各研究端保存加密同步资料 |
-| 入口 | `StockAI-4.1.2-Setup.exe`（`go/cmd/stockai-desktop`） | `stockai-server --mode cloud`，由 Caddy 提供 HTTPS | `stockai-hub serve`，独立域名和数据卷 |
+| 入口 | `StockAI-4.1.3-Setup.exe`（`go/cmd/stockai-desktop`） | `stockai-server --mode cloud`，由 Caddy 提供 HTTPS | `stockai-hub serve`，独立域名和数据卷 |
 | 默认地址 | `http://127.0.0.1:8765`，占用时顺延 | 配置的 HTTPS 域名，容器内部端口 8766 | 配置的 HTTPS 域名，容器内部端口 8770 |
 | 模型服务 | 个人模型配置，含本机 Ollama 与本机 OpenAI 兼容服务 | MiniMax、OpenAI 兼容 HTTPS 服务、服务器端 Ollama | 不运行模型或研究任务 |
 | 个人数据 | `%LOCALAPPDATA%\StockAI\workspace` | 独立研究数据卷，按用户隔离 | 密文业务对象和独立控制卷 |
 | 操作说明 | [桌面指南](docs/Windows-EXE使用说明.md) | [部署与迁移](deploy/go/README.md) | [Hub 部署](deploy/go/README.md) |
 
-当前研究工作台、桌面安装包、服务端与 Hub 统一版本为 **4.1.2**；`stockai-server --mode local` 继续完整保留原本地模式 2.0.0 全部 49 条接口。旧 Python 实现与构建工具已完整归档于 Git 标签 `archive/python-v3.2.30`。
+当前研究工作台、桌面安装包、服务端与 Hub 统一版本为 **4.1.3**；`stockai-server --mode local` 继续完整保留原本地模式 2.0.0 全部 49 条接口。旧 Python 实现与构建工具已完整归档于 Git 标签 `archive/python-v3.2.30`。
 
 ## 历史归档与旧版部署说明
 

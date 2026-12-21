@@ -1,5 +1,15 @@
 # 更新记录
 
+## [4.1.3] - 2026-12-21
+
+- **升级后不再卡在维护中**：桌面升级助手结束时同步清除数据库维护标记；启动时若升级已成功、失败、回滚或取消，也会自动解除残留维护状态。
+- **关于页显示真实版本**：同步接口暂时不可用时，仍读取升级状态和当前程序版本，不再回退显示 `3.2.0-preview.1`。
+
+### 发布说明
+
+- 发布 `StockAI-4.1.3-Setup.exe`（附 `.sha256` 与 `.build.json`）及 Linux amd64 静态二进制 `stockai-server-linux-amd64`、`stockai-hub-linux-amd64`（附 `.sha256` 与 `linux-amd64.build.json`）。
+- 沿用每用户安装路径 `%LOCALAPPDATA%\Programs\StockAI` 与原工作区 `%LOCALAPPDATA%\StockAI\workspace`。
+
 ## [4.1.2] - 2026-12-21
 
 - **通知面板可关闭**：通知标题栏增加关闭按钮；按 Esc 或点面板外也会收起。列表滚动时标题栏停在顶部，关闭按钮保持可见。

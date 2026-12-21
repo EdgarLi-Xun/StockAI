@@ -4,7 +4,7 @@ import { Cloud, RefreshCw, ShieldCheck, Download, Monitor, Pause, Play, ArrowRig
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import { api, post } from './api'
 import { parseRecovery, syncConnection, type DataSource } from './workspaceSetup'
-const props=defineProps<{user:any,desktop:boolean}>()
+const props=defineProps<{user:any,desktop:boolean,version?:string}>()
 const emit=defineEmits<{ready:[]}>()
 const sync=ref<any>({status:'loading'}),upgrade=ref<any>(null),busy=ref(false),error=ref(''),notice=ref('')
 const tab=ref('sync'),preview=ref<any>(null),devices=ref<any>(null),conflicts=ref<any[]>([]),points=ref<any[]>([])
@@ -59,7 +59,14 @@ async function loadUpgrade(){
   }
 }
 function stopUpgradeFlow(){upgradeClosed=true;++upgradeRead;clearInterval(upgradeDownloadTimer);upgradeDownloadTimer=undefined}
-async function load(){sync.value=await api('/me/sync');if(props.user.role==='admin')await loadUpgrade()}
+async function load(){
+  let syncErr:any
+  try{sync.value=await api('/me/sync')}catch(e){syncErr=e}
+  if(props.user.role==='admin'){
+    try{await loadUpgrade()}catch(e){if(!syncErr)syncErr=e}
+  }
+  if(syncErr)throw syncErr
+}
 async function loadLan(){
   if(!manageLan)return
   const settings=await api('/desktop/lan')
@@ -220,7 +227,7 @@ onBeforeUnmount(()=>{stopUpgradeFlow();recoveryRead++;clearInterval(timer);windo
         <button class="secondary" :disabled="busy">保存访问设置</button>
       </form>
       <section class="panel personal-form">
-        <div class="panel-heading"><div><h2>StockAI {{ upgrade?.current_version||'3.2.0-preview.1' }}</h2><p>{{ desktop?'Windows 桌面与附属 Web':'独立 Web 研究服务' }}</p></div><Monitor :size="26" /></div>
+        <div class="panel-heading"><div><h2>StockAI {{ upgrade?.current_version||version||'' }}</h2><p>{{ desktop?'Windows 桌面与附属 Web':'独立 Web 研究服务' }}</p></div><Monitor :size="26" /></div>
         <p v-if="user.role!=='admin'">版本升级由本站管理员管理。个人资料同步由本人独立控制。</p>
         <template v-if="upgrade">
           <div class="button-row">
